@@ -123,7 +123,9 @@ create index on public.disputes (status, created_at);
 
 -- ---------- Keep updated_at current ----------
 create or replace function public.touch_updated_at()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql
+set search_path = ''
+as $$
 begin
   new.updated_at = now();
   return new;
