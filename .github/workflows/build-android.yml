@@ -36,8 +36,19 @@ jobs:
             flutter create --org com.callerid --project-name callerid --platforms android .
           fi
 
+      # Release builds need the internet permission; also set the app's name.
+      - name: Android settings
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.INTERNET' "$M" || \
+            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$M"
+          sed -i 's|android:label="[^"]*"|android:label="CallerReveal"|' "$M"
+
       - name: Get packages
         run: flutter pub get
+
+      - name: Run tests
+        run: flutter test
 
       # Supabase keys come from repo secrets, never from the code.
       # Add them in GitHub: Settings > Secrets and variables > Actions.
