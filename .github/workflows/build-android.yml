@@ -50,8 +50,8 @@ jobs:
       - name: Run tests
         run: flutter test
 
-      # Supabase keys come from repo secrets, never from the code.
-      # Add them in GitHub: Settings > Secrets and variables > Actions.
+      # The app has the Supabase address built in (lib/main.dart).
+      # Optional repo secrets SUPABASE_URL / SUPABASE_ANON_KEY override it.
       - name: Build APK
         run: |
           flutter build apk --release \

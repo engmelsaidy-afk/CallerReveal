@@ -9,9 +9,15 @@ import 'screens/home_screen.dart';
 import 'screens/name_screen.dart';
 import 'screens/phone_screen.dart';
 
-// Set at build time by GitHub Actions (--dart-define), from the repo secrets.
-const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
-const supabaseKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+// Public project address and publishable key: safe to ship inside the app,
+// because every request still has to pass the login check in the 'api' function.
+// A build can override them with --dart-define (for example after moving servers).
+const _envUrl = String.fromEnvironment('SUPABASE_URL');
+const _envKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+const supabaseUrl =
+    _envUrl == '' ? 'https://vrutawxzydhbpatliyvz.supabase.co' : _envUrl;
+const supabaseKey =
+    _envKey == '' ? 'sb_publishable_miIlifo_hfEbuciLCstY7w_IkvUwXug' : _envKey;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

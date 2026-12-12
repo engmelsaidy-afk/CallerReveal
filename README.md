@@ -23,9 +23,9 @@ Coming next: caller ID on incoming calls (Android call screening).
 
 ## Build the app
 
-1. Add two repo secrets in **Settings > Secrets and variables > Actions**: `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
-2. Push to `main`, or run **Build Android APK** from the **Actions** tab.
-3. Download the APK from the run's **Artifacts** section and install it.
+1. Push to `main`, or run **Build Android APK** from the **Actions** tab.
+   (The Supabase address is built into `lib/main.dart`; repo secrets `SUPABASE_URL` / `SUPABASE_ANON_KEY` can override it.)
+2. Download the APK from the run's **Artifacts** section and install it.
 
 ## Sign in during testing
 
