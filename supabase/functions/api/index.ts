@@ -8,6 +8,10 @@
 //   lookup       { number }              -> incoming-call lookup (no limit, counts the call)
 //   report       { number, reason, note? }   reason: sales|fraud|harassment|robocall|other|safe
 //   label        { number, name }        -> suggest a name for someone else's number
+//
+// Phone numbers never reach the database: this function sends
+// HMAC-SHA256(NUMBER_HASH_KEY, "+E164") instead. The key is an Edge Function secret,
+// kept outside the database.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -26,6 +30,35 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { "Content-Type": "application/json" },
   });
+
+// ---------- Hashing ----------
+let hmacKey: CryptoKey | null = null;
+
+async function getHmacKey(): Promise<CryptoKey | null> {
+  if (hmacKey) return hmacKey;
+  const secret = Deno.env.get("NUMBER_HASH_KEY");
+  if (!secret || secret.length < 16) {
+    console.error("NUMBER_HASH_KEY is missing or too short");
+    return null;
+  }
+  hmacKey = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return hmacKey;
+}
+
+async function hashNumber(e164: string): Promise<string | null> {
+  const key = await getHmacKey();
+  if (!key) return null;
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(e164));
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const countryOf = (e164: string) => (e164.startsWith("+20") ? "EG" : "XX");
 
 // Turn what the user typed into E.164 (+201001234567). Egypt is the default country.
 export function toE164(raw: unknown): string | null {
@@ -87,52 +120,63 @@ Deno.serve(async (req) => {
   }
   const action = body.action;
 
+  // The user's own number always comes from the verified login, never from the request.
+  const own = user.phone ? toE164("+" + user.phone.replace(/^\+/, "")) : null;
+
+  // The number the request is about (search, lookup, report, label).
+  const target = toE164(body.number);
+
+  const ownHash = own ? await hashNumber(own) : null;
+  const targetHash = target ? await hashNumber(target) : null;
+  if ((own && !ownHash) || (target && !targetHash)) {
+    return json({ error: "server_error" }, 500); // NUMBER_HASH_KEY missing
+  }
+
   switch (action) {
     case "me":
-      return rpc("api_me", { p_user: user.id });
+      return rpc("api_me", {
+        p_user: user.id,
+        p_own_hash: ownHash,
+        p_country: own ? countryOf(own) : null,
+      });
 
-    case "set_profile": {
-      // The number comes from the verified login, never from the request.
-      const own = toE164(user.phone ? "+" + user.phone.replace(/^\+/, "") : "");
+    case "set_profile":
       if (!own) return json({ error: "no_verified_phone" }, 400);
       return rpc("api_set_profile", {
         p_user: user.id,
-        p_e164: own,
+        p_own_hash: ownHash,
+        p_country: countryOf(own),
         p_name: String(body.name ?? ""),
       });
-    }
 
     case "search":
-    case "lookup": {
-      const number = toE164(body.number);
-      if (!number) return json({ error: "invalid_number" }, 400);
+    case "lookup":
+      if (!target) return json({ error: "invalid_number" }, 400);
       return rpc("api_lookup", {
         p_user: user.id,
-        p_e164: number,
+        p_hash: targetHash,
+        p_country: countryOf(target),
         p_manual: action === "search",
       });
-    }
 
-    case "report": {
-      const number = toE164(body.number);
-      if (!number) return json({ error: "invalid_number" }, 400);
+    case "report":
+      if (!target) return json({ error: "invalid_number" }, 400);
       return rpc("api_report", {
         p_user: user.id,
-        p_e164: number,
+        p_hash: targetHash,
+        p_country: countryOf(target),
         p_reason: String(body.reason ?? ""),
         p_note: body.note ? String(body.note) : null,
       });
-    }
 
-    case "label": {
-      const number = toE164(body.number);
-      if (!number) return json({ error: "invalid_number" }, 400);
+    case "label":
+      if (!target) return json({ error: "invalid_number" }, 400);
       return rpc("api_suggest_label", {
         p_user: user.id,
-        p_e164: number,
+        p_hash: targetHash,
+        p_country: countryOf(target),
         p_label: String(body.name ?? ""),
       });
-    }
 
     default:
       return json({ error: "unknown_action" }, 400);

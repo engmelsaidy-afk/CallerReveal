@@ -35,5 +35,7 @@ Phone sign-in needs Supabase's phone provider turned on, with test numbers:
 ## Security
 
 - The app never reads tables. Every request goes through `supabase/functions/api`, which checks the login.
-- Phone numbers are stored as HMAC hashes; the key lives in a private schema.
+- Phone numbers are stored only as HMAC-SHA256 fingerprints. The key is the Edge Function
+  secret `NUMBER_HASH_KEY`, outside the database, so a copy of the database alone reveals no numbers.
+  Keep a copy of that key: without it, stored fingerprints can't be matched again.
 - A user can only claim the number they verified by code.
