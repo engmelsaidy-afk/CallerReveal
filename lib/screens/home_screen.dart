@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../api.dart';
 import '../phone_utils.dart';
+import 'invite_screen.dart';
 import 'name_screen.dart';
 import 'number_screen.dart';
 
@@ -116,6 +117,23 @@ class _HomeScreenState extends State<HomeScreen> {
             Text('باقي ليك ${_left! < 0 ? 0 : _left} بحث النهارده',
                 style: theme.textTheme.bodySmall),
           const SizedBox(height: 32),
+          if (widget.me['referral'] is Map)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.group_add),
+                title: const Text('ادعي أصحابك'),
+                subtitle: Text(
+                    '${(widget.me['referral'] as Map)['joined'] ?? 0} صديق اشترك · '
+                    '${(widget.me['referral'] as Map)['points'] ?? 0} نقطة'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => InviteScreen(
+                    referral: Map<String, dynamic>.from(widget.me['referral'] as Map),
+                  ),
+                )),
+              ),
+            ),
+          const SizedBox(height: 12),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -125,7 +143,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Text('اكسب بحث إضافي', style: theme.textTheme.titleMedium),
                   const SizedBox(height: 8),
                   const Text(
-                    'لما تقترح اسم لرقم ومستخدمين تانيين يأكدوه، بتاخد 5 عمليات بحث زيادة في اليوم.',
+                    'صوّت على أسماء الأرقام، ولما الاسم اللي أكدته يتأكد من مستخدمين تانيين، بتاخد بحث زيادة في اليوم.',
                   ),
                 ],
               ),

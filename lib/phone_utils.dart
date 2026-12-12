@@ -29,6 +29,11 @@ String? toE164(String raw) {
   return '+$digits';
 }
 
+/// Keeps left-to-right text (a phone number, a code) in order when it sits
+/// inside an Arabic sentence. Without this, "0122 252 8951" shows as
+/// "8951 252 0122".
+String ltr(String text) => '⁦$text⁩';
+
 /// +201001234567 -> 0100 123 4567 for display.
 String displayNumber(String e164) {
   if (e164.startsWith('+20') && e164.length == 13) {

@@ -23,6 +23,10 @@ void main() {
     }
   });
 
+  test('ltr wraps text in directional isolates', () {
+    expect(ltr('0100 123 4567'), '⁦0100 123 4567⁩');
+  });
+
   test('displayNumber formats Egyptian mobiles', () {
     expect(displayNumber('+201001234567'), '0100 123 4567');
     expect(displayNumber('+966501234567'), '+966501234567');

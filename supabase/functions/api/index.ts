@@ -8,6 +8,10 @@
 //   lookup       { number }              -> incoming-call lookup (no limit, counts the call)
 //   report       { number, reason, note? }   reason: sales|fraud|harassment|robocall|other|safe
 //   label        { number, name }        -> suggest a name for someone else's number
+//   vote_name    { name_id, vote }       -> vote: correct | wrong | none
+//   choose_best  { number, name_id }     -> pick the most accurate name for a number
+//
+//   set_profile also takes an optional { ref_code } on first sign-up.
 //
 // Phone numbers never reach the database: this function sends
 // HMAC-SHA256(NUMBER_HASH_KEY, "+E164") instead. The key is an Edge Function secret,
@@ -147,6 +151,7 @@ Deno.serve(async (req) => {
         p_own_hash: ownHash,
         p_country: countryOf(own),
         p_name: String(body.name ?? ""),
+        p_ref_code: body.ref_code ? String(body.ref_code).slice(0, 20) : null,
       });
 
     case "search":
@@ -177,6 +182,28 @@ Deno.serve(async (req) => {
         p_country: countryOf(target),
         p_label: String(body.name ?? ""),
       });
+
+    case "vote_name": {
+      const nameId = Number(body.name_id);
+      if (!Number.isSafeInteger(nameId) || nameId <= 0) return json({ error: "bad_request" }, 400);
+      return rpc("api_vote_name", {
+        p_user: user.id,
+        p_name_id: nameId,
+        p_vote: String(body.vote ?? ""),
+      });
+    }
+
+    case "choose_best": {
+      const nameId = Number(body.name_id);
+      if (!target) return json({ error: "invalid_number" }, 400);
+      if (!Number.isSafeInteger(nameId) || nameId <= 0) return json({ error: "bad_request" }, 400);
+      return rpc("api_choose_best", {
+        p_user: user.id,
+        p_hash: targetHash,
+        p_country: countryOf(target),
+        p_name_id: nameId,
+      });
+    }
 
     default:
       return json({ error: "unknown_action" }, 400);

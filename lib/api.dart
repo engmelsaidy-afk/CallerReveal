@@ -20,6 +20,12 @@ class ApiError implements Exception {
         return 'الرقم مش صحيح.';
       case 'own_number':
         return 'ده رقمك أنت.';
+      case 'bad_referral_code':
+        return 'كود الدعوة مش صحيح. راجعه أو سيب الخانة فاضية.';
+      case 'too_many_names':
+        return 'وصلت للحد الأقصى من الأسماء اللي تقدر تضيفها للرقم ده. تقدر تصوّت على الأسماء الموجودة.';
+      case 'not_found':
+        return 'الاسم ده مبقاش موجود. افتح الرقم تاني.';
       case 'not_signed_in':
         return 'لازم تسجل دخول تاني.';
       case 'network':
@@ -59,8 +65,13 @@ class Api {
 
   static Future<Map<String, dynamic>> me() => _call({'action': 'me'});
 
-  static Future<Map<String, dynamic>> setProfile(String name) =>
-      _call({'action': 'set_profile', 'name': name});
+  /// [refCode] is the friend's invite code, only used on first sign-up.
+  static Future<Map<String, dynamic>> setProfile(String name, {String? refCode}) =>
+      _call({
+        'action': 'set_profile',
+        'name': name,
+        if (refCode != null && refCode.trim().isNotEmpty) 'ref_code': refCode.trim(),
+      });
 
   /// Manual search typed by the user (counts toward the daily limit).
   static Future<Map<String, dynamic>> search(String e164) =>
@@ -76,4 +87,12 @@ class Api {
 
   static Future<Map<String, dynamic>> suggestName(String e164, String name) =>
       _call({'action': 'label', 'number': e164, 'name': name});
+
+  /// vote: correct | wrong | none (clears my vote)
+  static Future<Map<String, dynamic>> voteName(int nameId, String vote) =>
+      _call({'action': 'vote_name', 'name_id': nameId, 'vote': vote});
+
+  /// Marks [nameId] as the most accurate name for the number.
+  static Future<Map<String, dynamic>> chooseBest(String e164, int nameId) =>
+      _call({'action': 'choose_best', 'number': e164, 'name_id': nameId});
 }

@@ -99,7 +99,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
             const SizedBox(height: 8),
             Text(
               codeStep
-                  ? 'اكتب الكود اللي وصلك على ${displayNumber(_e164!)}'
+                  ? 'اكتب الكود اللي وصلك على ${ltr(displayNumber(_e164!))}'
                   : 'اعرف مين بيتصل بيك، واتحمى من السبام',
               textAlign: TextAlign.center,
             ),

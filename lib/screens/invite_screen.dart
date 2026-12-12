@@ -1,0 +1,138 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../phone_utils.dart';
+
+/// Shows my invite code, how many friends joined, and shares the invite on WhatsApp.
+/// Rewards and the download link come from the server (app_settings / reward_rules),
+/// so they can change without updating the app.
+class InviteScreen extends StatelessWidget {
+  const InviteScreen({super.key, required this.referral});
+
+  final Map<String, dynamic> referral;
+
+  String get _code => referral['code'] as String? ?? '';
+  String get _link => referral['link'] as String? ?? '';
+
+  String get _message => 'جرّب CallerReveal: بيعرّفك مين بيتصل بيك ويحذّرك من السبام.\n'
+      'نزّله من هنا: $_link\n'
+      'ولما تسجّل اكتب كود الدعوة بتاعي: $_code';
+
+  Future<void> _shareWhatsApp(BuildContext context) async {
+    final uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(_message)}');
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('مقدرناش نفتح واتساب. انسخ الرسالة وابعتها بنفسك.')),
+      );
+    }
+  }
+
+  void _copy(BuildContext context, String text, String done) {
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final joined = (referral['joined'] as num?)?.toInt() ?? 0;
+    final points = (referral['points'] as num?)?.toInt() ?? 0;
+    final nextIn = (referral['next_reward_in'] as num?)?.toInt();
+    final rewards = ((referral['rewards'] as List?) ?? const [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('ادعي أصحابك')),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Row(
+            children: [
+              Expanded(child: _stat(context, '$joined', 'صديق اشترك')),
+              const SizedBox(width: 12),
+              Expanded(child: _stat(context, '$points', 'نقطة')),
+            ],
+          ),
+          if (nextIn != null) ...[
+            const SizedBox(height: 12),
+            Text('فاضل $nextIn ${nextIn == 1 ? 'صديق' : 'أصدقاء'} على المكافأة الجاية',
+                textAlign: TextAlign.center, style: theme.textTheme.titleSmall),
+          ],
+          const SizedBox(height: 24),
+          Text('كود الدعوة بتاعك', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              title: Text(_code,
+                  textDirection: TextDirection.ltr,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.headlineMedium?.copyWith(letterSpacing: 6)),
+              trailing: IconButton(
+                tooltip: 'نسخ',
+                icon: const Icon(Icons.copy),
+                onPressed: () => _copy(context, _code, 'الكود اتنسخ'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _code.isEmpty ? null : () => _shareWhatsApp(context),
+            icon: const Icon(Icons.chat),
+            label: const Text('ابعت الدعوة على واتساب'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _code.isEmpty ? null : () => _copy(context, _message, 'الرسالة اتنسخت'),
+            icon: const Icon(Icons.content_copy),
+            label: const Text('انسخ الرسالة'),
+          ),
+          const SizedBox(height: 24),
+          Text('المكافآت', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          if (rewards.isEmpty)
+            const Text('مفيش مكافآت دلوقتي.')
+          else
+            for (final r in rewards)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.card_giftcard),
+                title: Text(_rewardText(r)),
+              ),
+          const SizedBox(height: 16),
+          Text(
+            'صاحبك ينزّل التطبيق، ولما يسجّل يكتب الكود ${ltr(_code)}، فيتحسب ليك.',
+            style: theme.textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stat(BuildContext context, String value, String label) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Column(
+          children: [
+            Text(value, style: theme.textTheme.headlineMedium),
+            Text(label, style: theme.textTheme.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// {every_n: 10, type: daily_searches, amount: 10} -> Arabic sentence.
+  static String _rewardText(Map<String, dynamic> r) {
+    final every = (r['every_n'] as num?)?.toInt() ?? 1;
+    final amount = (r['amount'] as num?)?.toInt() ?? 0;
+    final what = r['type'] == 'points' ? 'نقطة' : 'بحث إضافي في اليوم';
+    return every == 1
+        ? '$amount $what لكل صديق يشترك'
+        : '$amount $what لكل $every أصدقاء يشتركوا';
+  }
+}

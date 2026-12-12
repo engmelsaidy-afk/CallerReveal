@@ -12,6 +12,15 @@ Caller ID and spam protection app for Egypt (Flutter + Supabase).
 
 Coming next: caller ID on incoming calls (Android call screening).
 
+## Change limits and rewards (no code change)
+
+Open Supabase > **Table Editor**:
+
+- `app_settings`: daily search limit, how many votes confirm or hide a name, spam score settings, invite download link.
+- `reward_rules`: rewards per event. `every_n` = every how many (friends joined, names confirmed), `reward_type` = `points` or `daily_searches`, `amount`, `active` to switch a rule on or off. Add a row for a new reward.
+
+Changes apply on the next request. If a number setting is deleted or mistyped, a safe default is used.
+
 ## Project layout
 
 | Path | What it is |

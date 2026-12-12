@@ -8,6 +8,9 @@ on:
     branches: [main]
   workflow_dispatch: # lets you run it by hand from the Actions tab
 
+permissions:
+  contents: write # needed to publish the APK as a GitHub Release
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -64,3 +67,19 @@ jobs:
           name: callerid-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 14
+
+      # Public download link used in invites (app_settings.invite_link):
+      # https://github.com/engmelsaidy-afk/CallerReveal/releases/latest/download/CallerReveal.apk
+      - name: Prepare release file
+        if: github.ref == 'refs/heads/main'
+        run: cp build/app/outputs/flutter-apk/app-release.apk CallerReveal.apk
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: CallerReveal test build ${{ github.run_number }}
+          body: Test build from ${{ github.sha }}. Install by downloading CallerReveal.apk.
+          files: CallerReveal.apk
+          make_latest: "true"

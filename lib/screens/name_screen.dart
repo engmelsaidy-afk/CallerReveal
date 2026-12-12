@@ -15,12 +15,14 @@ class NameScreen extends StatefulWidget {
 
 class _NameScreenState extends State<NameScreen> {
   late final _name = TextEditingController(text: widget.current ?? '');
+  final _code = TextEditingController();
   bool _busy = false;
   String? _error;
 
   @override
   void dispose() {
     _name.dispose();
+    _code.dispose();
     super.dispose();
   }
 
@@ -30,7 +32,7 @@ class _NameScreenState extends State<NameScreen> {
       _error = null;
     });
     try {
-      await Api.setProfile(_name.text);
+      await Api.setProfile(_name.text, refCode: widget.current == null ? _code.text : null);
       widget.onDone();
     } on ApiError catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -72,6 +74,21 @@ class _NameScreenState extends State<NameScreen> {
               ),
               onSubmitted: (_) => _save(),
             ),
+            if (!editing) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _code,
+                maxLength: 6,
+                textCapitalization: TextCapitalization.characters,
+                textDirection: TextDirection.ltr,
+                decoration: const InputDecoration(
+                  labelText: 'كود الدعوة (اختياري)',
+                  helperText: 'لو صاحبك بعتلك كود، اكتبه هنا علشان ياخد مكافأته.',
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.card_giftcard),
+                ),
+              ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
