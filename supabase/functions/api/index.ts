@@ -13,6 +13,17 @@
 //
 //   set_profile also takes an optional { ref_code } on first sign-up.
 //
+//   buy_search                           -> spend points for one extra search today
+//   who_searched                         -> who looked up my number (Pro free, else points)
+//   set_private_search { on }            -> Pro: my searches don't show my name
+//   block        { number, reason }      -> block a number (stored on the server, encrypted)
+//   unblock      { number }
+//   blocks                               -> my block list (numbers decrypted for me only)
+//   set_photo    { image, type }         -> base64 jpeg/png/webp, max 512 KB
+//   remove_photo
+//   report_photo { number }              -> report the photo shown for a number
+//   apply_referral { code }              -> enter a friend's invite code late (within N days)
+//
 // Phone numbers never reach the database: this function sends
 // HMAC-SHA256(NUMBER_HASH_KEY, "+E164") instead. The key is an Edge Function secret,
 // kept outside the database.
@@ -60,6 +71,79 @@ async function hashNumber(e164: string): Promise<string | null> {
   if (!key) return null;
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(e164));
   return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// ---------- Encryption for stored block lists ----------
+// AES-256-GCM, key derived from NUMBER_HASH_KEY with HKDF. Stored as base64(iv || ciphertext).
+let aesKey: CryptoKey | null = null;
+
+async function getAesKey(): Promise<CryptoKey | null> {
+  if (aesKey) return aesKey;
+  const secret = Deno.env.get("NUMBER_HASH_KEY");
+  if (!secret || secret.length < 16) return null;
+  const base = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(secret), "HKDF", false, ["deriveKey"],
+  );
+  aesKey = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: new TextEncoder().encode("callerreveal"),
+      info: new TextEncoder().encode("blocks-v1") },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+  );
+  return aesKey;
+}
+
+const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
+const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+async function encryptNumber(e164: string): Promise<string | null> {
+  const key = await getAesKey();
+  if (!key) return null;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, new TextEncoder().encode(e164)));
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv); out.set(ct, iv.length);
+  return b64(out);
+}
+
+async function decryptNumber(enc: string): Promise<string | null> {
+  try {
+    const key = await getAesKey();
+    if (!key) return null;
+    const raw = unb64(enc);
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: raw.slice(0, 12) }, key, raw.slice(12));
+    return new TextDecoder().decode(pt);
+  } catch {
+    return null;
+  }
+}
+
+// ---------- Photos (private bucket, shown through short-lived signed links) ----------
+const PHOTO_BUCKET = "photos";
+const PHOTO_MAX = 512 * 1024;
+
+function imageType(bytes: Uint8Array): string | null {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpg";
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "png";
+  if (String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" &&
+      String.fromCharCode(...bytes.slice(8, 12)) === "WEBP") return "webp";
+  return null;
+}
+const mimeOf: Record<string, string> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
+
+async function signedPhoto(path: unknown): Promise<string | null> {
+  if (typeof path !== "string" || !path) return null;
+  const { data } = await admin.storage.from(PHOTO_BUCKET).createSignedUrl(path, 3600);
+  return data?.signedUrl ?? null;
+}
+
+// Replace the private storage path with a signed link before the app sees it.
+async function withPhoto(res: Response): Promise<Response> {
+  const data = await res.clone().json().catch(() => null);
+  if (!data || typeof data !== "object" || !("photo_path" in data)) return res;
+  const { photo_path, ...rest } = data as Record<string, unknown>;
+  return json({ ...rest, photo_url: await signedPhoto(photo_path) }, res.status);
 }
 
 const countryOf = (e164: string) => (e164.startsWith("+20") ? "EG" : "XX");
@@ -138,11 +222,11 @@ Deno.serve(async (req) => {
 
   switch (action) {
     case "me":
-      return rpc("api_me", {
+      return withPhoto(await rpc("api_me", {
         p_user: user.id,
         p_own_hash: ownHash,
         p_country: own ? countryOf(own) : null,
-      });
+      }));
 
     case "set_profile":
       if (!own) return json({ error: "no_verified_phone" }, 400);
@@ -157,12 +241,12 @@ Deno.serve(async (req) => {
     case "search":
     case "lookup":
       if (!target) return json({ error: "invalid_number" }, 400);
-      return rpc("api_lookup", {
+      return withPhoto(await rpc("api_lookup", {
         p_user: user.id,
         p_hash: targetHash,
         p_country: countryOf(target),
         p_manual: action === "search",
-      });
+      }));
 
     case "report":
       if (!target) return json({ error: "invalid_number" }, 400);
@@ -204,6 +288,94 @@ Deno.serve(async (req) => {
         p_name_id: nameId,
       });
     }
+
+    case "buy_search":
+      return rpc("api_buy_search", { p_user: user.id });
+
+    case "who_searched":
+      if (!own) return json({ error: "no_verified_phone" }, 400);
+      return rpc("api_who_searched", { p_user: user.id, p_own_hash: ownHash });
+
+    case "set_private_search":
+      return rpc("api_set_private_search", { p_user: user.id, p_on: body.on === true });
+
+    case "block": {
+      if (!target) return json({ error: "invalid_number" }, 400);
+      if (target === own) return json({ error: "own_number" }, 400);
+      const enc = await encryptNumber(target);
+      if (!enc) return json({ error: "server_error" }, 500);
+      return rpc("api_block", {
+        p_user: user.id,
+        p_hash: targetHash,
+        p_country: countryOf(target),
+        p_number_enc: enc,
+        p_reason: String(body.reason ?? "other"),
+      });
+    }
+
+    case "unblock":
+      if (!target) return json({ error: "invalid_number" }, 400);
+      return rpc("api_unblock", { p_user: user.id, p_hash: targetHash });
+
+    case "blocks": {
+      const { data, error } = await admin.rpc("api_blocks", { p_user: user.id });
+      if (error) return json({ error: "server_error" }, 500);
+      const list = (data?.blocks ?? []) as Record<string, unknown>[];
+      const blocks = await Promise.all(list.map(async (b) => {
+        const { number_enc, ...rest } = b;
+        return { ...rest, number: await decryptNumber(String(number_enc)) };
+      }));
+      return json({ blocks: blocks.filter((b) => b.number) });
+    }
+
+    case "set_photo": {
+      let bytes: Uint8Array;
+      try {
+        bytes = unb64(String(body.image ?? ""));
+      } catch {
+        return json({ error: "bad_image" }, 400);
+      }
+      if (bytes.length === 0) return json({ error: "bad_image" }, 400);
+      if (bytes.length > PHOTO_MAX) return json({ error: "image_too_big" }, 400);
+      const ext = imageType(bytes);
+      if (!ext) return json({ error: "bad_image" }, 400);
+
+      // Remove the old photos, then save the new one under a fresh name.
+      const folder = user.id;
+      const { data: old } = await admin.storage.from(PHOTO_BUCKET).list(folder);
+      if (old?.length) {
+        await admin.storage.from(PHOTO_BUCKET).remove(old.map((f) => `${folder}/${f.name}`));
+      }
+      const path = `${folder}/${Date.now()}.${ext}`;
+      const { error: upErr } = await admin.storage.from(PHOTO_BUCKET)
+        .upload(path, bytes, { contentType: mimeOf[ext], upsert: false });
+      if (upErr) {
+        console.error("upload", upErr.message);
+        return json({ error: "server_error" }, 500);
+      }
+      const res = await rpc("api_set_photo", { p_user: user.id, p_path: path });
+      if (res.status !== 200) return res;
+      return json({ ok: true, photo_url: await signedPhoto(path) });
+    }
+
+    case "remove_photo": {
+      const folder = user.id;
+      const { data: old } = await admin.storage.from(PHOTO_BUCKET).list(folder);
+      if (old?.length) {
+        await admin.storage.from(PHOTO_BUCKET).remove(old.map((f) => `${folder}/${f.name}`));
+      }
+      return rpc("api_set_photo", { p_user: user.id, p_path: null });
+    }
+
+    case "report_photo":
+      if (!target) return json({ error: "invalid_number" }, 400);
+      return rpc("api_report_photo", { p_user: user.id, p_hash: targetHash });
+
+    case "apply_referral":
+      return rpc("api_apply_referral", {
+        p_user: user.id,
+        p_code: String(body.code ?? "").slice(0, 20),
+      });
 
     default:
       return json({ error: "unknown_action" }, 400);
