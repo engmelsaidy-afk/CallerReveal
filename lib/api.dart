@@ -28,6 +28,10 @@ class ApiError implements Exception {
         return 'الصورة كبيرة. اختار صورة أصغر.';
       case 'bad_image':
         return 'الصورة لازم تكون JPG أو PNG أو WEBP.';
+      case 'already_reported':
+        return 'إنت بلّغت عن الرقم ده قبل كده.';
+      case 'ads_limit':
+        return 'خلصت إعلانات النقاط النهارده. ارجع بكرة.';
       case 'no_verified_phone':
         return 'لازم تأكد رقم موبايلك الأول.';
       case 'invalid_number':
@@ -55,9 +59,11 @@ class ApiError implements Exception {
 
 /// All calls go through the 'api' Edge Function; the app never reads tables.
 class Api {
-  static Future<Map<String, dynamic>> _call(Map<String, dynamic> body) async {
+  static Future<Map<String, dynamic>> _call(Map<String, dynamic> body,
+      {Map<String, String>? headers}) async {
     try {
-      final res = await Supabase.instance.client.functions.invoke('api', body: body);
+      final res = await Supabase.instance.client.functions
+          .invoke('api', body: body, headers: headers);
       final data = res.data;
       if (data is Map<String, dynamic>) {
         if (data['error'] is String) throw ApiError(data['error'] as String, data);
@@ -135,6 +141,17 @@ class Api {
   /// Enter a friend's invite code after signing up (allowed for a few days).
   static Future<Map<String, dynamic>> applyReferral(String code) =>
       _call({'action': 'apply_referral', 'code': code});
+
+  /// Points for a rewarded ad watched to the end (daily limit on the server).
+  static Future<Map<String, dynamic>> adReward() => _call({'action': 'ad_reward'});
+
+  /// A token for this phone's caller ID service (works without the login session).
+  static Future<Map<String, dynamic>> deviceToken() => _call({'action': 'device_token'});
+
+  static Future<Map<String, dynamic>> revokeDevice(String token) => _call(
+        {'action': 'revoke_device', 'device_token': token},
+        headers: {'x-device-token-call': '1'},
+      );
 
   /// Marks [nameId] as the most accurate name for the number.
   static Future<Map<String, dynamic>> chooseBest(String e164, int nameId) =>

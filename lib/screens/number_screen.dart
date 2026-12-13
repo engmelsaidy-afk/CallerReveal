@@ -50,7 +50,7 @@ class _NumberScreenState extends State<NumberScreen> {
       if (!mounted) return true;
       setState(() {
         for (final key in ['best_name', 'confidence', 'names', 'spam_score', 'spam_reason',
-            'spam_reports', 'has_data', 'blocked', 'photo_url', 'owner_is_pro']) {
+            'spam_reports', 'has_data', 'blocked', 'photo_url', 'owner_is_pro', 'my_report']) {
           if (res.containsKey(key)) r[key] = res[key];
         }
       });
@@ -245,6 +245,11 @@ class _NumberScreenState extends State<NumberScreen> {
     final hasData = r['has_data'] != false;
     final blocked = r['blocked'] == true;
     final photo = r['photo_url'] as String?;
+    final myReport = r['my_report'] as String?;
+    final reported = myReport != null;
+    final reportLabel = reported && myReport != 'safe'
+        ? 'بلّغت إنه سبام (${_reasonLabels[myReport] ?? ''}) ✓'
+        : 'بلّغ إنه سبام';
 
     final (Color color, String spamText) = score >= 60
         ? (theme.colorScheme.error, 'مُبلّغ عنه كسبام')
@@ -283,9 +288,9 @@ class _NumberScreenState extends State<NumberScreen> {
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
-              onPressed: _busy ? null : _pickReason,
+              onPressed: _busy || reported ? null : _pickReason,
               icon: const Icon(Icons.report),
-              label: const Text('بلّغ إنه سبام'),
+              label: Text(reportLabel),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
@@ -385,9 +390,9 @@ class _NumberScreenState extends State<NumberScreen> {
               ),
               const SizedBox(height: 8),
               FilledButton.icon(
-                onPressed: _busy ? null : _pickReason,
+                onPressed: _busy || reported ? null : _pickReason,
                 icon: const Icon(Icons.report),
-                label: const Text('بلّغ إنه سبام'),
+                label: Text(reportLabel),
                 style: FilledButton.styleFrom(backgroundColor: theme.colorScheme.error),
               ),
               const SizedBox(height: 8),
@@ -398,9 +403,9 @@ class _NumberScreenState extends State<NumberScreen> {
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
-                onPressed: _busy ? null : () => _report('safe'),
+                onPressed: _busy || reported ? null : () => _report('safe'),
                 icon: const Icon(Icons.thumb_up_alt_outlined),
-                label: const Text('مكالمة مفيدة، مش سبام'),
+                label: Text(myReport == 'safe' ? 'قلت إنها مكالمة مفيدة ✓' : 'مكالمة مفيدة، مش سبام'),
               ),
             ],
           ],

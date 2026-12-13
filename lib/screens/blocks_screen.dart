@@ -156,7 +156,7 @@ class _BlocksScreenState extends State<BlocksScreen> {
                         const Padding(
                           padding: EdgeInsets.all(8),
                           child: Text(
-                            'قريبًا: المكالمات من الأرقام دي هتترفض لوحدها.',
+                            'المكالمات من الأرقام دي بتترفض لوحدها، لو مفعّل "تمييز المتصل وحظر المكالمات" من الصفحة الرئيسية.',
                             textAlign: TextAlign.center,
                           ),
                         ),

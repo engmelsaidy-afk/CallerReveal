@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../ads.dart';
 import '../api.dart';
+import '../native.dart';
 import '../phone_utils.dart';
 import 'account_screen.dart';
 import 'blocks_screen.dart';
@@ -28,6 +30,9 @@ class _HomeScreenState extends State<HomeScreen> {
   late int _points = (widget.me['points'] as num?)?.toInt() ?? 0;
   bool _busy = false;
   String? _error;
+  late int _adsLeft = (widget.me['ads_left'] as num?)?.toInt() ?? 0;
+  bool _adBusy = false;
+  Map<String, dynamic> _cid = const {};
 
   bool get _unlimited => widget.me['unlimited'] == true;
   bool get _isPro => widget.me['pro_plan'] != null;
@@ -37,6 +42,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    NativeCallerId.sync();
+    _refreshCid();
     if (AuthNotice.fromSignup) {
       AuthNotice.fromSignup = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -52,6 +59,44 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _number.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshCid() async {
+    final st = await NativeCallerId.status();
+    if (mounted) setState(() => _cid = st);
+  }
+
+  Future<void> _enableCid() async {
+    final ok = await NativeCallerId.requestRole();
+    await NativeCallerId.sync();
+    await _refreshCid();
+    _snack(ok
+        ? 'تمام! هيظهر اسم المتصل، والأرقام المحظورة هتترفض لوحدها.'
+        : 'لازم توافق على اختيار CallerReveal علشان الميزة تشتغل.');
+  }
+
+  Future<void> _watchAd() async {
+    setState(() => _adBusy = true);
+    try {
+      final earned = await Ads.showRewarded();
+      if (!earned) {
+        _snack('لازم تكمّل الإعلان للآخر علشان تاخد النقطة.');
+        return;
+      }
+      final res = await Api.adReward();
+      setState(() {
+        _points = (res['points'] as num?)?.toInt() ?? _points;
+        _adsLeft = (res['ads_left'] as num?)?.toInt() ?? (_adsLeft - 1);
+      });
+      _snack('مبروك! كسبت ${res['earned'] ?? 1} نقطة.');
+    } on ApiError catch (e) {
+      if (e.code == 'ads_limit') setState(() => _adsLeft = 0);
+      _snack(e.message);
+    } catch (_) {
+      _snack('مفيش إعلان متاح دلوقتي، جرّب كمان شوية.');
+    } finally {
+      if (mounted) setState(() => _adBusy = false);
+    }
   }
 
   void _snack(String text) {
@@ -76,6 +121,7 @@ class _HomeScreenState extends State<HomeScreen> {
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => NumberScreen(e164: e164, result: result),
       ));
+      NativeCallerId.syncBlocked();
     } on ApiError catch (e) {
       if (e.code == 'limit_reached') {
         _points = (e.extra['points'] as num?)?.toInt() ?? _points;
@@ -130,6 +176,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (refresh) widget.onChanged();
   }
 
+  Future<void> _openBlocks() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BlocksScreen()));
+    NativeCallerId.syncBlocked();
+  }
+
   void _openInvite() {
     if (widget.me['referral'] is! Map) return;
     _push(
@@ -142,6 +193,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _signOut() async {
+    await NativeCallerId.clear();
     try {
       await GoogleSignIn().signOut();
     } catch (_) {}
@@ -166,7 +218,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 case 'who':
                   _push(WhoSearchedScreen(me: widget.me), refresh: true);
                 case 'blocks':
-                  _push(const BlocksScreen());
+                  _openBlocks();
                 case 'pro':
                   _push(ProScreen(me: widget.me), refresh: true);
                 case 'out':
@@ -247,6 +299,36 @@ class _HomeScreenState extends State<HomeScreen> {
                 'وبعدها كل بحث بـ $_searchCost ${_searchCost == 1 ? 'نقطة' : 'نقاط'}',
                 style: theme.textTheme.bodySmall),
           const SizedBox(height: 24),
+          if (_cid['supported'] == true)
+            Card(
+              color: _cid['role'] == true ? null : theme.colorScheme.primaryContainer,
+              child: ListTile(
+                leading: const Icon(Icons.phone_in_talk),
+                title: const Text('تمييز المتصل وحظر المكالمات'),
+                subtitle: Text(_cid['role'] == true
+                    ? 'شغال ✓ الاسم بيظهر وقت المكالمة، والمحظورين بيترفضوا.'
+                    : 'فعّلها علشان تعرف مين بيتصل وقت الرنة، وتترفض مكالمات المحظورين.'),
+                trailing: _cid['role'] == true
+                    ? const Icon(Icons.check_circle, color: Colors.green)
+                    : FilledButton(onPressed: _enableCid, child: const Text('فعّل')),
+              ),
+            ),
+          if (!_isPro)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.ondemand_video),
+                title: Text('شوف إعلان واكسب ${widget.me['points_per_ad'] ?? 1} نقطة'),
+                subtitle: Text(_adsLeft > 0
+                    ? 'باقي $_adsLeft إعلان النهارده'
+                    : 'خلصت إعلانات النهارده، ارجع بكرة'),
+                trailing: _adBusy
+                    ? const SizedBox(
+                        width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.play_circle_outline),
+                enabled: _adsLeft > 0 && !_adBusy,
+                onTap: _watchAd,
+              ),
+            ),
           Card(
             child: ListTile(
               leading: const Icon(Icons.visibility),
@@ -271,7 +353,7 @@ class _HomeScreenState extends State<HomeScreen> {
               leading: const Icon(Icons.block),
               title: const Text('الأرقام المحظورة'),
               trailing: const Icon(Icons.chevron_left),
-              onTap: () => _push(const BlocksScreen()),
+              onTap: _openBlocks,
             ),
           ),
           if (!_isPro)

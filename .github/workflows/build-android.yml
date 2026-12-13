@@ -46,6 +46,14 @@ jobs:
           grep -q 'android.permission.INTERNET' "$M" || \
             sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$M"
           sed -i 's|android:label="[^"]*"|android:label="CallerReveal"|' "$M"
+          grep -q 'POST_NOTIFICATIONS' "$M" || \
+            sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' "$M"
+          # Caller ID + blocking service, and the AdMob app id (Google's test id for now).
+          grep -q 'ScreeningService' "$M" || sed -i 's|</application>|        <service android:name=".ScreeningService" android:exported="true" android:permission="android.permission.BIND_SCREENING_SERVICE">\n            <intent-filter><action android:name="android.telecom.CallScreeningService"/></intent-filter>\n        </service>\n        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713"/>\n    </application>|' "$M"
+          # Our Android code (caller ID service + bridge to the app).
+          K=$(dirname "$(find android/app/src/main -name 'MainActivity.kt' | head -1)")
+          cp android_native/*.kt "$K/"
+          grep -n 'ScreeningService\|POST_NOTIFICATIONS\|APPLICATION_ID' "$M"
 
       - name: Get packages
         run: flutter pub get
@@ -127,19 +135,18 @@ jobs:
             --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
             --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
 
+      - name: Name the APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk CallerReveal.apk
+
       - name: Upload APK
         uses: actions/upload-artifact@v5
         with:
-          name: callerid-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: CallerReveal
+          path: CallerReveal.apk
           retention-days: 14
 
       # Public download link used in invites (app_settings.invite_link):
       # https://github.com/engmelsaidy-afk/CallerReveal/releases/latest/download/CallerReveal.apk
-      - name: Prepare release file
-        if: github.ref == 'refs/heads/main'
-        run: cp build/app/outputs/flutter-apk/app-release.apk CallerReveal.apk
-
       - name: Publish release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2

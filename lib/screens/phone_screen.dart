@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -36,14 +38,22 @@ class PhoneScreen extends StatefulWidget {
 class _PhoneScreenState extends State<PhoneScreen> {
   final _phone = TextEditingController();
   final _code = TextEditingController();
+  final _codeFocus = FocusNode();
   String? _e164; // set once the code has been sent
   bool _busy = false;
   String? _error;
+
+  // Wait before a new code can be asked for (Supabase also enforces this).
+  static const _resendSeconds = 60;
+  int _wait = 0;
+  Timer? _timer;
 
   final _auth = Supabase.instance.client.auth;
 
   @override
   void dispose() {
+    _timer?.cancel();
+    _codeFocus.dispose();
     _phone.dispose();
     _code.dispose();
     super.dispose();
@@ -68,7 +78,15 @@ class _PhoneScreenState extends State<PhoneScreen> {
         case PhoneMode.linkGoogle:
           await _auth.updateUser(UserAttributes(phone: e164));
       }
-      setState(() => _e164 = e164);
+      setState(() {
+        _e164 = e164;
+        _code.clear();
+      });
+      _startTimer();
+      // Put the cursor in the code box so typing goes straight into it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _codeFocus.requestFocus();
+      });
     } on AuthException catch (e) {
       setState(() => _error = _authMessage(e));
     } catch (_) {
@@ -76,6 +94,23 @@ class _PhoneScreenState extends State<PhoneScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    setState(() => _wait = _resendSeconds);
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return t.cancel();
+      setState(() => _wait--);
+      if (_wait <= 0) t.cancel();
+    });
+  }
+
+  Future<void> _resend() async {
+    final e164 = _e164;
+    if (e164 == null) return;
+    _phone.text = e164;
+    await _sendCode();
   }
 
   Future<void> _verify() async {
@@ -107,7 +142,10 @@ class _PhoneScreenState extends State<PhoneScreen> {
   }
 
   String _authMessage(AuthException e) {
-    final m = '${e.code ?? ''} ${e.message}'.toLowerCase();
+    final m = '${e.code ?? ''} ${e.message} ${e.statusCode ?? ''}'.toLowerCase();
+    if (m.contains('otp_daily_limit') || m.contains('429') || m.contains('hook')) {
+      return 'وصلت للحد المسموح من الأكواد النهارده. جرّب بكرة.';
+    }
     if (m.contains('signup') || m.contains('not found') || m.contains('otp_disabled')) {
       return 'مفيش حساب بالرقم ده. ارجع واختار "تسجيل جديد".';
     }
@@ -171,11 +209,16 @@ class _PhoneScreenState extends State<PhoneScreen> {
             else
               TextField(
                 controller: _code,
+                focusNode: _codeFocus,
                 keyboardType: TextInputType.number,
                 textDirection: TextDirection.ltr,
                 textAlign: TextAlign.center,
                 maxLength: 6,
                 autofocus: true,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                onChanged: (v) {
+                  if (v.length == 6 && !_busy) _verify();
+                },
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 style: const TextStyle(fontSize: 24, letterSpacing: 8),
                 decoration: const InputDecoration(
@@ -196,6 +239,19 @@ class _PhoneScreenState extends State<PhoneScreen> {
                       height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
                   : Text(codeStep ? 'تأكيد' : 'ابعت الكود'),
             ),
+            if (codeStep) ...[
+              const SizedBox(height: 8),
+              _wait > 0
+                  ? Text(
+                      'ممكن تطلب كود جديد بعد ${ltr('${_wait ~/ 60}:${(_wait % 60).toString().padLeft(2, '0')}')}',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    )
+                  : TextButton(
+                      onPressed: _busy ? null : _resend,
+                      child: const Text('ابعت كود جديد'),
+                    ),
+            ],
             if (codeStep)
               TextButton(
                 onPressed: _busy
@@ -204,6 +260,8 @@ class _PhoneScreenState extends State<PhoneScreen> {
                           _e164 = null;
                           _code.clear();
                           _error = null;
+                          _timer?.cancel();
+                          _wait = 0;
                         }),
                 child: const Text('غيّر الرقم'),
               ),

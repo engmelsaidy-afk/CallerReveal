@@ -23,6 +23,10 @@
 //   remove_photo
 //   report_photo { number }              -> report the photo shown for a number
 //   apply_referral { code }              -> enter a friend's invite code late (within N days)
+//   ad_reward                            -> points for a rewarded ad watched to the end
+//   device_token                         -> long-lived token for the phone's caller ID service
+//   revoke_device { device_token }
+//   cid_lookup   { device_token, number } -> incoming call lookup, no login session needed
 //
 // Phone numbers never reach the database: this function sends
 // HMAC-SHA256(NUMBER_HASH_KEY, "+E164") instead. The key is an Edge Function secret,
@@ -189,8 +193,43 @@ async function rpc(fn: string, args: Record<string, unknown>) {
   return json(data, status);
 }
 
+async function sha256Hex(text: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Incoming call lookup from the Android call screening service (device token, no session).
+async function cidLookup(body: Record<string, unknown>): Promise<Response> {
+  const token = String(body.device_token ?? "");
+  if (!/^[0-9a-f]{64}$/.test(token)) return json({ error: "not_signed_in" }, 401);
+  const target = toE164(body.number);
+  if (!target) return json({ error: "invalid_number" }, 400);
+  const hash = await hashNumber(target);
+  if (!hash) return json({ error: "server_error" }, 500);
+  return rpc("api_cid_lookup", {
+    p_token_hash: await sha256Hex(token),
+    p_hash: hash,
+    p_country: countryOf(target),
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+
+  // Caller ID service and sign-out cleanup use the device token instead of a login.
+  if (req.headers.get("x-device-token-call") === "1") {
+    let b: Record<string, unknown>;
+    try {
+      b = await req.json();
+    } catch {
+      return json({ error: "bad_request" }, 400);
+    }
+    if (b.action === "cid_lookup") return cidLookup(b);
+    if (b.action === "revoke_device" && /^[0-9a-f]{64}$/.test(String(b.device_token ?? ""))) {
+      return rpc("api_revoke_device", { p_token_hash: await sha256Hex(String(b.device_token)) });
+    }
+    return json({ error: "bad_request" }, 400);
+  }
 
   // 1. Who is calling? Verify the user's session token.
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
@@ -221,12 +260,16 @@ Deno.serve(async (req) => {
   }
 
   switch (action) {
-    case "me":
-      return withPhoto(await rpc("api_me", {
+    case "me": {
+      const res = await withPhoto(await rpc("api_me", {
         p_user: user.id,
         p_own_hash: ownHash,
         p_country: own ? countryOf(own) : null,
       }));
+      if (res.status !== 200) return res;
+      const { data: ads } = await admin.rpc("api_ads_left", { p_user: user.id });
+      return json({ ...(await res.json()), ...(ads ?? {}) });
+    }
 
     case "set_profile":
       if (!own) return json({ error: "no_verified_phone" }, 400);
@@ -250,13 +293,13 @@ Deno.serve(async (req) => {
 
     case "report":
       if (!target) return json({ error: "invalid_number" }, 400);
-      return rpc("api_report", {
+      return withPhoto(await rpc("api_report", {
         p_user: user.id,
         p_hash: targetHash,
         p_country: countryOf(target),
         p_reason: String(body.reason ?? ""),
         p_note: body.note ? String(body.note) : null,
-      });
+      }));
 
     case "label":
       if (!target) return json({ error: "invalid_number" }, 400);
@@ -304,18 +347,18 @@ Deno.serve(async (req) => {
       if (target === own) return json({ error: "own_number" }, 400);
       const enc = await encryptNumber(target);
       if (!enc) return json({ error: "server_error" }, 500);
-      return rpc("api_block", {
+      return withPhoto(await rpc("api_block", {
         p_user: user.id,
         p_hash: targetHash,
         p_country: countryOf(target),
         p_number_enc: enc,
         p_reason: String(body.reason ?? "other"),
-      });
+      }));
     }
 
     case "unblock":
       if (!target) return json({ error: "invalid_number" }, 400);
-      return rpc("api_unblock", { p_user: user.id, p_hash: targetHash });
+      return withPhoto(await rpc("api_unblock", { p_user: user.id, p_hash: targetHash }));
 
     case "blocks": {
       const { data, error } = await admin.rpc("api_blocks", { p_user: user.id });
@@ -376,6 +419,17 @@ Deno.serve(async (req) => {
         p_user: user.id,
         p_code: String(body.code ?? "").slice(0, 20),
       });
+
+    case "ad_reward":
+      return rpc("api_ad_reward", { p_user: user.id });
+
+    case "device_token": {
+      const raw = crypto.getRandomValues(new Uint8Array(32));
+      const token = Array.from(raw, (b) => b.toString(16).padStart(2, "0")).join("");
+      const res = await rpc("api_device_token", { p_user: user.id, p_token_hash: await sha256Hex(token) });
+      if (res.status !== 200) return res;
+      return json({ ok: true, device_token: token });
+    }
 
     default:
       return json({ error: "unknown_action" }, 400);
