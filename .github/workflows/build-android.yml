@@ -5,7 +5,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, next] # 'next' builds for review only, no release
   workflow_dispatch: # lets you run it by hand from the Actions tab
 
 permissions:
@@ -50,12 +50,66 @@ jobs:
       - name: Get packages
         run: flutter pub get
 
+      # Package name + app icon.
+      - name: App id and icon
+        run: |
+          G=android/app/build.gradle.kts
+          if [ -f "$G" ]; then
+            grep -q 'com.callerreveal.app' "$G" || cat >> "$G" <<'KTS'
+
+          android { defaultConfig { applicationId = "com.callerreveal.app" } }
+          KTS
+          else
+            sed -i 's|applicationId "[^"]*"|applicationId "com.callerreveal.app"|' android/app/build.gradle
+          fi
+          dart run flutter_launcher_icons
+
+      # Signing key: made once from the SIGNING_PASSWORD secret, then kept in the
+      # repo (keys/callerreveal.p12, useless without the password). Same key every
+      # build, so updates install over the old app. Prints SHA-1 for Google sign-in.
+      - name: Signing key
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::warning::SIGNING_PASSWORD secret not set - using debug signing"; exit 0
+          fi
+          K=keys/callerreveal.p12
+          if [ ! -f "$K" ]; then
+            mkdir -p keys
+            keytool -genkeypair -storetype PKCS12 -keystore "$K" -alias callerreveal \
+              -keyalg RSA -keysize 4096 -validity 10000 \
+              -storepass "$SIGNING_PASSWORD" -keypass "$SIGNING_PASSWORD" \
+              -dname "CN=CallerReveal, O=CallerReveal, C=EG"
+            git config user.name "github-actions"; git config user.email "actions@github.com"
+            git add "$K"; git commit -m "Add app signing key (password-protected)"; git push
+          fi
+          echo "CR_KEYSTORE=$PWD/$K" >> "$GITHUB_ENV"
+          G=android/app/build.gradle.kts
+          cat >> "$G" <<'KTS'
+
+          android {
+              signingConfigs { create("cr") {
+                  storeFile = file(System.getenv("CR_KEYSTORE"))
+                  storePassword = System.getenv("SIGNING_PASSWORD")
+                  keyAlias = "callerreveal"
+                  keyPassword = System.getenv("SIGNING_PASSWORD")
+              } }
+              buildTypes { getByName("release") { signingConfig = signingConfigs.getByName("cr") } }
+          }
+          KTS
+          SHA=$(keytool -list -v -keystore "$K" -storepass "$SIGNING_PASSWORD" | grep -m1 'SHA1:' | sed 's/.*SHA1: //')
+          echo "SHA-1 for Google sign-in: $SHA"
+          echo "### SHA-1 for Google sign-in: \`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run tests
         run: flutter test
 
       # The app has the Supabase address built in (lib/main.dart).
       # Optional repo secrets SUPABASE_URL / SUPABASE_ANON_KEY override it.
       - name: Build APK
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           flutter build apk --release \
             --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
