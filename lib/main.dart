@@ -19,6 +19,10 @@ const supabaseUrl =
 const supabaseKey =
     _envKey == '' ? 'sb_publishable_miIlifo_hfEbuciLCstY7w_IkvUwXug' : _envKey;
 
+// Google sign-in: the 'Web application' OAuth client (public, not a secret).
+const googleWebClientId =
+    '390007922115-86abbrdllkfb2ktfnmleui5a5fn2msfn.apps.googleusercontent.com';
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (supabaseUrl.isNotEmpty && supabaseKey.isNotEmpty) {
