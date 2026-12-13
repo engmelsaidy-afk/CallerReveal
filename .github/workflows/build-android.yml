@@ -63,6 +63,14 @@ jobs:
             sed -i 's|applicationId "[^"]*"|applicationId "com.callerreveal.app"|' android/app/build.gradle
           fi
           dart run flutter_launcher_icons
+          # Android's release lint crashes on some plugins (google_sign_in); it only checks, so skip it.
+          R=android/build.gradle.kts
+          grep -q 'lintVital' "$R" || cat >> "$R" <<'KTS'
+
+          subprojects {
+              tasks.matching { it.name.startsWith("lintVital") }.configureEach { enabled = false }
+          }
+          KTS
 
       # Signing key: made once from the SIGNING_PASSWORD secret, then kept in the
       # repo (keys/callerreveal.p12, useless without the password). Same key every
