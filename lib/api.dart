@@ -15,7 +15,21 @@ class ApiError implements Exception {
       case 'change_limit':
         return 'تقدر تغيّر اسمك مرة كل 30 يوم.';
       case 'limit_reached':
-        return 'خلصت عمليات البحث النهارده. بلّغ عن أرقام أو اقترح أسماء علشان تاخد بحث إضافي.';
+        return 'خلصت عمليات البحث المجانية النهارده.';
+      case 'not_enough_points':
+        return 'نقاطك مش كفاية. ادعي أصحابك علشان تكسب نقاط.';
+      case 'pro_only':
+        return 'الميزة دي لمشتركين Pro بس.';
+      case 'code_already_used':
+        return 'إنت دخلت كود دعوة قبل كده.';
+      case 'code_too_late':
+        return 'مدة إدخال كود الدعوة خلصت.';
+      case 'image_too_big':
+        return 'الصورة كبيرة. اختار صورة أصغر.';
+      case 'bad_image':
+        return 'الصورة لازم تكون JPG أو PNG أو WEBP.';
+      case 'no_verified_phone':
+        return 'لازم تأكد رقم موبايلك الأول.';
       case 'invalid_number':
         return 'الرقم مش صحيح.';
       case 'own_number':
@@ -91,6 +105,36 @@ class Api {
   /// vote: correct | wrong | none (clears my vote)
   static Future<Map<String, dynamic>> voteName(int nameId, String vote) =>
       _call({'action': 'vote_name', 'name_id': nameId, 'vote': vote});
+
+  /// Spends points for one more search today.
+  static Future<Map<String, dynamic>> buySearch() => _call({'action': 'buy_search'});
+
+  /// Who looked up my number (free for Pro, otherwise costs points).
+  static Future<Map<String, dynamic>> whoSearched() => _call({'action': 'who_searched'});
+
+  static Future<Map<String, dynamic>> setPrivateSearch(bool on) =>
+      _call({'action': 'set_private_search', 'on': on});
+
+  static Future<Map<String, dynamic>> block(String e164, String reason) =>
+      _call({'action': 'block', 'number': e164, 'reason': reason});
+
+  static Future<Map<String, dynamic>> unblock(String e164) =>
+      _call({'action': 'unblock', 'number': e164});
+
+  static Future<Map<String, dynamic>> blocks() => _call({'action': 'blocks'});
+
+  /// [base64Image]: a JPG/PNG/WEBP up to 512 KB.
+  static Future<Map<String, dynamic>> setPhoto(String base64Image) =>
+      _call({'action': 'set_photo', 'image': base64Image});
+
+  static Future<Map<String, dynamic>> removePhoto() => _call({'action': 'remove_photo'});
+
+  static Future<Map<String, dynamic>> reportPhoto(String e164) =>
+      _call({'action': 'report_photo', 'number': e164});
+
+  /// Enter a friend's invite code after signing up (allowed for a few days).
+  static Future<Map<String, dynamic>> applyReferral(String code) =>
+      _call({'action': 'apply_referral', 'code': code});
 
   /// Marks [nameId] as the most accurate name for the number.
   static Future<Map<String, dynamic>> chooseBest(String e164, int nameId) =>

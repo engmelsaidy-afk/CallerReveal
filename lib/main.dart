@@ -5,23 +5,11 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'api.dart';
+import 'config.dart';
 import 'screens/home_screen.dart';
 import 'screens/name_screen.dart';
 import 'screens/phone_screen.dart';
-
-// Public project address and publishable key: safe to ship inside the app,
-// because every request still has to pass the login check in the 'api' function.
-// A build can override them with --dart-define (for example after moving servers).
-const _envUrl = String.fromEnvironment('SUPABASE_URL');
-const _envKey = String.fromEnvironment('SUPABASE_ANON_KEY');
-const supabaseUrl =
-    _envUrl == '' ? 'https://vrutawxzydhbpatliyvz.supabase.co' : _envUrl;
-const supabaseKey =
-    _envKey == '' ? 'sb_publishable_miIlifo_hfEbuciLCstY7w_IkvUwXug' : _envKey;
-
-// Google sign-in: the 'Web application' OAuth client (public, not a secret).
-const googleWebClientId =
-    '390007922115-86abbrdllkfb2ktfnmleui5a5fn2msfn.apps.googleusercontent.com';
+import 'screens/welcome_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -93,7 +81,12 @@ class _AuthGateState extends State<AuthGate> {
 
   @override
   Widget build(BuildContext context) {
-    if (_auth.currentSession == null) return const PhoneScreen();
+    final session = _auth.currentSession;
+    if (session == null) return const WelcomeScreen();
+    // Signed in with Google but no phone yet: confirm it once.
+    if ((session.user.phone ?? '').isEmpty) {
+      return const PhoneScreen(mode: PhoneMode.linkGoogle);
+    }
 
     _me ??= Api.me();
     return FutureBuilder<Map<String, dynamic>>(
@@ -122,7 +115,10 @@ class _AuthGateState extends State<AuthGate> {
           );
         }
         final me = snap.data!;
-        if (me['display_name'] == null) return NameScreen(onDone: _reload);
+        if (me['display_name'] == null) {
+          AuthNotice.fromSignup = false;
+          return NameScreen(onDone: _reload);
+        }
         return HomeScreen(me: me, onChanged: _reload);
       },
     );

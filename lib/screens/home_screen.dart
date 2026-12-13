@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../api.dart';
 import '../phone_utils.dart';
+import 'account_screen.dart';
+import 'blocks_screen.dart';
 import 'invite_screen.dart';
-import 'name_screen.dart';
 import 'number_screen.dart';
+import 'phone_screen.dart';
+import 'pro_screen.dart';
+import 'who_searched_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.me, required this.onChanged});
@@ -20,13 +25,38 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _number = TextEditingController();
   late int? _left = widget.me['searches_left'] as int?;
+  late int _points = (widget.me['points'] as num?)?.toInt() ?? 0;
   bool _busy = false;
   String? _error;
+
+  bool get _unlimited => widget.me['unlimited'] == true;
+  bool get _isPro => widget.me['pro_plan'] != null;
+  int get _searchCost =>
+      ((widget.me['costs'] as Map?)?['extra_search'] as num?)?.toInt() ?? 1;
+
+  @override
+  void initState() {
+    super.initState();
+    if (AuthNotice.fromSignup) {
+      AuthNotice.fromSignup = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('الرقم ده متسجل قبل كده، فدخلناك على حسابك.'),
+        ));
+      });
+    }
+  }
 
   @override
   void dispose() {
     _number.dispose();
     super.dispose();
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _search() async {
@@ -47,38 +77,107 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (_) => NumberScreen(e164: e164, result: result),
       ));
     } on ApiError catch (e) {
+      if (e.code == 'limit_reached') {
+        _points = (e.extra['points'] as num?)?.toInt() ?? _points;
+        if (mounted) setState(() => _busy = false);
+        await _offerExtraSearch((e.extra['cost'] as num?)?.toInt() ?? _searchCost);
+        return;
+      }
       if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  void _editName() {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (ctx) => NameScreen(
-        current: widget.me['display_name'] as String?,
-        onDone: () {
-          Navigator.of(ctx).pop();
-          widget.onChanged();
-        },
+  /// Free searches are used up: offer one more for points, then search again.
+  Future<void> _offerExtraSearch(int cost) async {
+    final enough = _points >= cost;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('خلصت عمليات البحث المجانية'),
+        content: Text(enough
+            ? 'تحب تستخدم $cost ${cost == 1 ? 'نقطة' : 'نقاط'} علشان تبحث عن الرقم ده؟\nمعاك $_points نقطة.'
+            : 'البحث الإضافي بـ $cost ${cost == 1 ? 'نقطة' : 'نقاط'}، ومعاك $_points بس.\n'
+                'ادعي أصحابك علشان تكسب نقاط، أو اشترك في Pro للبحث بلا حدود.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لأ')),
+          if (enough)
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('استخدم النقاط'))
+          else
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(ctx, false);
+                _openInvite();
+              },
+              child: const Text('ادعي أصحابك'),
+            ),
+        ],
       ),
-    ));
+    );
+    if (ok != true) return;
+    try {
+      final res = await Api.buySearch();
+      setState(() => _points = (res['points'] as num?)?.toInt() ?? _points);
+      await _search();
+    } on ApiError catch (e) {
+      _snack(e.message);
+    }
+  }
+
+  void _push(Widget screen, {bool refresh = false}) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+    if (refresh) widget.onChanged();
+  }
+
+  void _openInvite() {
+    if (widget.me['referral'] is! Map) return;
+    _push(
+      InviteScreen(
+        referral: Map<String, dynamic>.from(widget.me['referral'] as Map),
+        canEnterCode: widget.me['can_enter_code'] == true,
+      ),
+      refresh: true,
+    );
+  }
+
+  Future<void> _signOut() async {
+    try {
+      await GoogleSignIn().signOut();
+    } catch (_) {}
+    await Supabase.instance.client.auth.signOut();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final photo = widget.me['photo_url'] as String?;
+    final referral = widget.me['referral'] is Map ? widget.me['referral'] as Map : null;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('CallerReveal'),
         actions: [
           PopupMenuButton<String>(
             onSelected: (v) {
-              if (v == 'name') _editName();
-              if (v == 'out') Supabase.instance.client.auth.signOut();
+              switch (v) {
+                case 'account':
+                  _push(AccountScreen(me: widget.me), refresh: true);
+                case 'who':
+                  _push(WhoSearchedScreen(me: widget.me), refresh: true);
+                case 'blocks':
+                  _push(const BlocksScreen());
+                case 'pro':
+                  _push(ProScreen(me: widget.me), refresh: true);
+                case 'out':
+                  _signOut();
+              }
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'name', child: Text('تغيير اسمي')),
+              PopupMenuItem(value: 'account', child: Text('حسابي وصورتي')),
+              PopupMenuItem(value: 'who', child: Text('مين بحث عن رقمي')),
+              PopupMenuItem(value: 'blocks', child: Text('الأرقام المحظورة')),
+              PopupMenuItem(value: 'pro', child: Text('CallerReveal Pro')),
               PopupMenuItem(value: 'out', child: Text('تسجيل خروج')),
             ],
           ),
@@ -87,7 +186,34 @@ class _HomeScreenState extends State<HomeScreen> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Text('أهلًا ${widget.me['display_name']}', style: theme.textTheme.titleLarge),
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 26,
+                backgroundImage: photo != null ? NetworkImage(photo) : null,
+                child: photo == null ? const Icon(Icons.person) : null,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      Flexible(
+                        child: Text('أهلًا ${widget.me['display_name']}',
+                            style: theme.textTheme.titleLarge, overflow: TextOverflow.ellipsis),
+                      ),
+                      if (_isPro) ...[
+                        const SizedBox(width: 6),
+                        const Chip(label: Text('PRO'), visualDensity: VisualDensity.compact),
+                      ],
+                    ]),
+                    Text('معاك $_points نقطة', style: theme.textTheme.bodySmall),
+                  ],
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 24),
           TextField(
             controller: _number,
@@ -113,24 +239,49 @@ class _HomeScreenState extends State<HomeScreen> {
             Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
           ],
           const SizedBox(height: 8),
-          if (_left != null)
-            Text('باقي ليك ${_left! < 0 ? 0 : _left} بحث النهارده',
+          if (_unlimited)
+            Text('بحث بلا حدود (Pro)', style: theme.textTheme.bodySmall)
+          else if (_left != null)
+            Text(
+                'باقي ليك ${_left! < 0 ? 0 : _left} بحث مجاني النهارده، '
+                'وبعدها كل بحث بـ $_searchCost ${_searchCost == 1 ? 'نقطة' : 'نقاط'}',
                 style: theme.textTheme.bodySmall),
-          const SizedBox(height: 32),
-          if (widget.me['referral'] is Map)
+          const SizedBox(height: 24),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.visibility),
+              title: const Text('مين بحث عن رقمي'),
+              subtitle: Text(_isPro ? 'مجاني لمشتركين Pro' : 'اعرف أسامي الناس اللي دوّروا على رقمك'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => _push(WhoSearchedScreen(me: widget.me), refresh: true),
+            ),
+          ),
+          if (referral != null)
             Card(
               child: ListTile(
                 leading: const Icon(Icons.group_add),
-                title: const Text('ادعي أصحابك'),
-                subtitle: Text(
-                    '${(widget.me['referral'] as Map)['joined'] ?? 0} صديق اشترك · '
-                    '${(widget.me['referral'] as Map)['points'] ?? 0} نقطة'),
+                title: const Text('ادعي أصحابك واكسب نقاط'),
+                subtitle: Text('${referral['joined'] ?? 0} صديق اشترك'),
                 trailing: const Icon(Icons.chevron_left),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => InviteScreen(
-                    referral: Map<String, dynamic>.from(widget.me['referral'] as Map),
-                  ),
-                )),
+                onTap: _openInvite,
+              ),
+            ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.block),
+              title: const Text('الأرقام المحظورة'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => _push(const BlocksScreen()),
+            ),
+          ),
+          if (!_isPro)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.workspace_premium),
+                title: const Text('CallerReveal Pro'),
+                subtitle: const Text('بحث بلا حدود، من غير إعلانات، وبحث مخفي'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: () => _push(ProScreen(me: widget.me), refresh: true),
               ),
             ),
           const SizedBox(height: 12),
@@ -147,14 +298,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ],
               ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.phone_in_talk),
-              title: const Text('تمييز المتصل'),
-              subtitle: const Text('قريبًا: الاسم والتحذير هيظهروا وقت المكالمة.'),
             ),
           ),
         ],

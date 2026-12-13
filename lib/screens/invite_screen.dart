@@ -2,15 +2,56 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../api.dart';
 import '../phone_utils.dart';
 
 /// Shows my invite code, how many friends joined, and shares the invite on WhatsApp.
 /// Rewards and the download link come from the server (app_settings / reward_rules),
 /// so they can change without updating the app.
-class InviteScreen extends StatelessWidget {
-  const InviteScreen({super.key, required this.referral});
+class InviteScreen extends StatefulWidget {
+  const InviteScreen({super.key, required this.referral, this.canEnterCode = false});
 
   final Map<String, dynamic> referral;
+
+  /// True for a few days after sign-up if no friend's code was entered yet.
+  final bool canEnterCode;
+
+  @override
+  State<InviteScreen> createState() => _InviteScreenState();
+}
+
+class _InviteScreenState extends State<InviteScreen> {
+  late bool _canEnter = widget.canEnterCode;
+  final _friendCode = TextEditingController();
+  bool _busy = false;
+  String? _codeError;
+
+  Map<String, dynamic> get referral => widget.referral;
+
+  @override
+  void dispose() {
+    _friendCode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _applyCode() async {
+    setState(() {
+      _busy = true;
+      _codeError = null;
+    });
+    try {
+      await Api.applyReferral(_friendCode.text.trim());
+      setState(() => _canEnter = false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('شكرًا، الكود اتسجل وصاحبك هياخد مكافأته.')));
+      }
+    } on ApiError catch (e) {
+      setState(() => _codeError = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   String get _code => referral['code'] as String? ?? '';
   String get _link => referral['link'] as String? ?? '';
@@ -101,6 +142,31 @@ class InviteScreen extends StatelessWidget {
                 leading: const Icon(Icons.card_giftcard),
                 title: Text(_rewardText(r)),
               ),
+          if (_canEnter) ...[
+            const Divider(height: 40),
+            Text('صاحبك بعتلك كود؟', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _friendCode,
+              maxLength: 6,
+              textCapitalization: TextCapitalization.characters,
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(
+                labelText: 'كود دعوة صاحبك',
+                border: const OutlineInputBorder(),
+                errorText: _codeError,
+                suffixIcon: _busy
+                    ? const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: SizedBox(
+                            width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                      )
+                    : IconButton(icon: const Icon(Icons.check), onPressed: _applyCode),
+              ),
+              onSubmitted: (_) => _busy ? null : _applyCode(),
+            ),
+            Text('متاح لفترة قصيرة بعد التسجيل بس.', style: theme.textTheme.bodySmall),
+          ],
           const SizedBox(height: 16),
           Text(
             'صاحبك ينزّل التطبيق، ولما يسجّل يكتب الكود ${ltr(_code)}، فيتحسب ليك.',

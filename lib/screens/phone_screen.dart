@@ -4,9 +4,30 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../phone_utils.dart';
 
+/// Why the phone screen is open.
+enum PhoneMode {
+  /// New account: send a code, create the account.
+  signup,
+
+  /// "I already have an account": send a code only if the number is registered.
+  login,
+
+  /// Signed in with Google but no phone yet: confirm the number once.
+  /// After this, Google sign-in alone is enough (no code).
+  linkGoogle,
+}
+
+/// Set when a "new account" sign-up turns out to be an existing number,
+/// so the home screen can say so once.
+class AuthNotice {
+  static bool fromSignup = false;
+}
+
 /// Step 1: enter phone number. Step 2: enter the code sent to it.
 class PhoneScreen extends StatefulWidget {
-  const PhoneScreen({super.key});
+  const PhoneScreen({super.key, required this.mode});
+
+  final PhoneMode mode;
 
   @override
   State<PhoneScreen> createState() => _PhoneScreenState();
@@ -39,7 +60,14 @@ class _PhoneScreenState extends State<PhoneScreen> {
       _error = null;
     });
     try {
-      await _auth.signInWithOtp(phone: e164);
+      switch (widget.mode) {
+        case PhoneMode.signup:
+          await _auth.signInWithOtp(phone: e164);
+        case PhoneMode.login:
+          await _auth.signInWithOtp(phone: e164, shouldCreateUser: false);
+        case PhoneMode.linkGoogle:
+          await _auth.updateUser(UserAttributes(phone: e164));
+      }
       setState(() => _e164 = e164);
     } on AuthException catch (e) {
       setState(() => _error = _authMessage(e));
@@ -61,8 +89,14 @@ class _PhoneScreenState extends State<PhoneScreen> {
       _error = null;
     });
     try {
-      await _auth.verifyOTP(phone: _e164!, token: code, type: OtpType.sms);
-      // AuthGate moves on by itself once the session exists.
+      await _auth.verifyOTP(
+        phone: _e164!,
+        token: code,
+        type: widget.mode == PhoneMode.linkGoogle ? OtpType.phoneChange : OtpType.sms,
+      );
+      if (widget.mode == PhoneMode.signup) AuthNotice.fromSignup = true;
+      // Back to the welcome screen's caller; AuthGate moves on once the session exists.
+      if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
     } on AuthException catch (e) {
       setState(() => _error = _authMessage(e));
     } catch (_) {
@@ -73,42 +107,59 @@ class _PhoneScreenState extends State<PhoneScreen> {
   }
 
   String _authMessage(AuthException e) {
-    final m = e.message.toLowerCase();
+    final m = '${e.code ?? ''} ${e.message}'.toLowerCase();
+    if (m.contains('signup') || m.contains('not found') || m.contains('otp_disabled')) {
+      return 'مفيش حساب بالرقم ده. ارجع واختار "تسجيل جديد".';
+    }
+    if (m.contains('phone_exists') || m.contains('already') || m.contains('registered')) {
+      return 'الرقم ده مسجّل بحساب تاني. اخرج، وادخل بـ "عندي حساب" بالرقم ده.';
+    }
     if (m.contains('expired') || m.contains('invalid')) return 'الكود غلط أو انتهت صلاحيته.';
     if (m.contains('rate') || m.contains('seconds')) return 'استنى شوية وجرّب تاني.';
     if (m.contains('provider') || m.contains('disabled')) {
-      return 'تسجيل الدخول بالموبايل مش متفعّل لسه في Supabase.';
+      return 'تسجيل الدخول بالموبايل مش متفعّل لسه.';
     }
     return 'حصل خطأ: ${e.message}';
   }
 
+  String get _title => switch (widget.mode) {
+        PhoneMode.signup => 'حساب جديد',
+        PhoneMode.login => 'عندي حساب',
+        PhoneMode.linkGoogle => 'أكّد رقم موبايلك',
+      };
+
   @override
   Widget build(BuildContext context) {
     final codeStep = _e164 != null;
+    final linking = widget.mode == PhoneMode.linkGoogle;
     return Scaffold(
+      appBar: AppBar(
+        title: Text(_title),
+        actions: [
+          if (linking)
+            TextButton(onPressed: () => _auth.signOut(), child: const Text('خروج')),
+        ],
+      ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            const SizedBox(height: 48),
-            Icon(Icons.verified_user, size: 64, color: Theme.of(context).colorScheme.primary),
             const SizedBox(height: 16),
-            Text('CallerReveal',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.headlineMedium),
-            const SizedBox(height: 8),
             Text(
               codeStep
                   ? 'اكتب الكود اللي وصلك على ${ltr(displayNumber(_e164!))}'
-                  : 'اعرف مين بيتصل بيك، واتحمى من السبام',
+                  : linking
+                      ? 'مرة واحدة بس: أكّد رقمك علشان يتربط بحساب جوجل. بعد كده هتدخل بجوجل على طول من غير كود.'
+                      : 'اكتب رقم موبايلك وهنبعتلك كود.',
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 24),
             if (!codeStep)
               TextField(
                 controller: _phone,
                 keyboardType: TextInputType.phone,
                 textDirection: TextDirection.ltr,
+                autofocus: true,
                 decoration: const InputDecoration(
                   labelText: 'رقم الموبايل',
                   hintText: '01001234567',
@@ -124,6 +175,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
                 textDirection: TextDirection.ltr,
                 textAlign: TextAlign.center,
                 maxLength: 6,
+                autofocus: true,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 style: const TextStyle(fontSize: 24, letterSpacing: 8),
                 decoration: const InputDecoration(
@@ -157,7 +209,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
               ),
             const SizedBox(height: 24),
             Text(
-              'بتسجيلك، رقمك هيتسجل باسمك اللي هتختاره. مش بنرفع جهات الاتصال بتاعتك.',
+              'رقمك هيتسجل باسمك اللي هتختاره. مش بنرفع جهات الاتصال بتاعتك.',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall,
             ),

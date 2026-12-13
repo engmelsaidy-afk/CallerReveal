@@ -102,6 +102,10 @@ jobs:
           echo "SHA-1 for Google sign-in: $SHA"
           echo "### SHA-1 for Google sign-in: \`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
 
+      # Stops on code errors only (warnings are listed but don't fail the build).
+      - name: Check code
+        run: flutter analyze --no-fatal-warnings --no-fatal-infos lib test
+
       - name: Run tests
         run: flutter test
 

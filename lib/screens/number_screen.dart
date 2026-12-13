@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../phone_utils.dart';
+import 'blocks_screen.dart';
 
 const _confidenceLabels = {
   'verified': 'موثّق',
@@ -42,28 +43,34 @@ class _NumberScreenState extends State<NumberScreen> {
   }
 
   /// Runs a server call that returns the updated number, and shows it.
-  Future<void> _update(Future<Map<String, dynamic>> Function() call, {String? done}) async {
+  Future<bool> _update(Future<Map<String, dynamic>> Function() call, {String? done}) async {
     setState(() => _busy = true);
     try {
       final res = await call();
-      if (!mounted) return;
+      if (!mounted) return true;
       setState(() {
-        for (final key in ['best_name', 'confidence', 'names', 'spam_score', 'spam_reason', 'spam_reports']) {
+        for (final key in ['best_name', 'confidence', 'names', 'spam_score', 'spam_reason',
+            'spam_reports', 'has_data', 'blocked', 'photo_url', 'owner_is_pro']) {
           if (res.containsKey(key)) r[key] = res[key];
         }
       });
       if (done != null) _snack(done);
+      return true;
     } on ApiError catch (e) {
       _snack(e.message);
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _report(String reason) => _update(
-        () => Api.report(widget.e164, reason),
-        done: reason == 'safe' ? 'شكرًا، اتسجلت إن المكالمة مفيدة.' : 'شكرًا، البلاغ اتسجل.',
-      );
+  Future<void> _report(String reason) async {
+    final ok = await _update(
+      () => Api.report(widget.e164, reason),
+      done: reason == 'safe' ? 'شكرًا، اتسجلت إن المكالمة مفيدة.' : 'شكرًا، البلاغ اتسجل.',
+    );
+    if (ok && mounted) setState(() => r['has_data'] = true);
+  }
 
   Future<void> _pickReason() async {
     final reason = await showModalBottomSheet<String>(
@@ -108,7 +115,40 @@ class _NumberScreenState extends State<NumberScreen> {
       ),
     );
     if (name == null || name.trim().isEmpty) return;
-    await _update(() => Api.suggestName(widget.e164, name), done: 'شكرًا، الاسم اتضاف.');
+    final ok =
+        await _update(() => Api.suggestName(widget.e164, name), done: 'شكرًا، الاسم اتضاف.');
+    if (ok && mounted) setState(() => r['has_data'] = true);
+  }
+
+  Future<void> _toggleBlock() async {
+    if (r['blocked'] == true) {
+      if (await _update(() => Api.unblock(widget.e164), done: 'الرقم اتفك حظره.')) {
+        setState(() => r['blocked'] = false);
+      }
+      return;
+    }
+    final reason = await pickBlockReason(context);
+    if (reason == null) return;
+    if (await _update(() => Api.block(widget.e164, reason), done: 'الرقم اتحظر.')) {
+      setState(() => r['blocked'] = true);
+    }
+  }
+
+  Future<void> _reportPhoto() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('بلّغ عن الصورة'),
+        content: const Text('الصورة دي غير لائقة؟ لو أكتر من مستخدم بلّغ، هتستخبى.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('بلّغ')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _update(() => Api.reportPhoto(widget.e164), done: 'شكرًا، البلاغ اتسجل.');
+    }
   }
 
   void _vote(Map<String, dynamic> n, String vote) {
@@ -202,6 +242,9 @@ class _NumberScreenState extends State<NumberScreen> {
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
     final isMine = r['is_mine'] == true;
+    final hasData = r['has_data'] != false;
+    final blocked = r['blocked'] == true;
+    final photo = r['photo_url'] as String?;
 
     final (Color color, String spamText) = score >= 60
         ? (theme.colorScheme.error, 'مُبلّغ عنه كسبام')
@@ -221,8 +264,73 @@ class _NumberScreenState extends State<NumberScreen> {
                 child: Text('صاحب الرقم طلب إخفاء بياناته.'),
               ),
             )
-          else ...[
-            Text(name ?? 'اسم غير معروف', style: theme.textTheme.headlineSmall),
+          else if (!hasData) ...[
+            const SizedBox(height: 24),
+            Icon(Icons.person_search, size: 72, color: theme.colorScheme.outline),
+            const SizedBox(height: 12),
+            Text('مفيش بيانات للرقم ده',
+                textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
+            const SizedBox(height: 8),
+            const Text(
+              'محدش سجّل اسم أو بلّغ عن الرقم ده لسه. لو تعرفه، ساعد غيرك وأضف اسمه.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: _busy ? null : _suggestName,
+              icon: const Icon(Icons.person_add_alt),
+              label: const Text('أضف اسم للرقم'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _pickReason,
+              icon: const Icon(Icons.report),
+              label: const Text('بلّغ إنه سبام'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _toggleBlock,
+              icon: Icon(blocked ? Icons.lock_open : Icons.block),
+              label: Text(blocked ? 'فك الحظر' : 'احظر الرقم'),
+            ),
+          ] else ...[
+            Row(
+              children: [
+                GestureDetector(
+                  onLongPress: photo != null && !isMine ? _reportPhoto : null,
+                  child: CircleAvatar(
+                    radius: 32,
+                    backgroundImage: photo != null ? NetworkImage(photo) : null,
+                    child: photo == null ? const Icon(Icons.person, size: 32) : null,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(name ?? 'اسم غير معروف',
+                            style: theme.textTheme.headlineSmall),
+                      ),
+                      if (r['owner_is_pro'] == true) ...[
+                        const SizedBox(width: 6),
+                        const Chip(label: Text('PRO'), visualDensity: VisualDensity.compact),
+                      ],
+                    ],
+                  ),
+                ),
+                if (photo != null && !isMine)
+                  IconButton(
+                    tooltip: 'بلّغ عن الصورة',
+                    icon: const Icon(Icons.flag_outlined),
+                    onPressed: _busy ? null : _reportPhoto,
+                  ),
+              ],
+            ),
+            if (blocked) ...[
+              const SizedBox(height: 8),
+              Text('🚫 إنت حاظر الرقم ده', style: TextStyle(color: theme.colorScheme.error)),
+            ],
             const SizedBox(height: 6),
             Chip(
               avatar: Icon(r['confidence'] == 'disputed' ? Icons.report_problem_outlined : Icons.info_outline,
@@ -281,6 +389,12 @@ class _NumberScreenState extends State<NumberScreen> {
                 icon: const Icon(Icons.report),
                 label: const Text('بلّغ إنه سبام'),
                 style: FilledButton.styleFrom(backgroundColor: theme.colorScheme.error),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _toggleBlock,
+                icon: Icon(blocked ? Icons.lock_open : Icons.block),
+                label: Text(blocked ? 'فك الحظر' : 'احظر الرقم'),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
