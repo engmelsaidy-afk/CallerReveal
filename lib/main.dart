@@ -24,7 +24,7 @@ Future<void> main() async {
     Log.error(error, stack);
     return true;
   };
-  Log.add('app start $appVersionLabel');
+  Log.add('app start $appBuildInfo');
   if (supabaseUrl.isNotEmpty && supabaseKey.isNotEmpty) {
     await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
   }

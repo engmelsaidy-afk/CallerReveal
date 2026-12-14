@@ -14,7 +14,7 @@ class ProScreen extends StatelessWidget {
     (Icons.workspace_premium, 'علامة PRO', 'تظهر جنب اسمك للناس.'),
   ];
 
-  static const _plans = {'monthly': 'شهري', 'yearly': 'سنوي', 'lifetime': 'مدى الحياة'};
+  static const _plans = {'monthly': 'شهري', 'yearly': 'سنوي'};
 
   @override
   Widget build(BuildContext context) {

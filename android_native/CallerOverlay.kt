@@ -31,7 +31,7 @@ object CallerOverlay {
     fun allowed(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
 
-    fun show(context: Context, kind: Kind, title: String, line1: String, line2: String?): Boolean {
+    fun show(context: Context, kind: Kind, title: String, line1: String, line2: String?, hint: String? = null): Boolean {
         if (!allowed(context) || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         main.post {
             try {
@@ -63,6 +63,7 @@ object CallerOverlay {
                 card.addView(text(title, 20f, true))
                 card.addView(text(line1, 14f, false, 0.95f))
                 if (!line2.isNullOrBlank()) card.addView(text(line2, 13f, false, 0.9f))
+                if (!hint.isNullOrBlank()) card.addView(text(hint, 13f, true, 0.95f))
                 card.addView(text("اضغط للإخفاء", 10f, false, 0.7f))
                 card.setOnClickListener { hide(app) }
 

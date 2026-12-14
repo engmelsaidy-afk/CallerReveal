@@ -49,6 +49,14 @@ jobs:
           sed -i 's|android:label="[^"]*"|android:label="CallerReveal"|' "$M"
           grep -q 'POST_NOTIFICATIONS' "$M" || \
             sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' "$M"
+          # Lets the app see whether Truecaller / Getcontact are installed (to suggest turning off their popup).
+          if ! grep -q 'com.truecaller' "$M"; then
+            if grep -q '<queries>' "$M"; then
+              sed -i 's|<queries>|<queries><package android:name="com.truecaller"/><package android:name="app.source.getcontact"/>|' "$M"
+            else
+              sed -i 's|<application|<queries><package android:name="com.truecaller"/><package android:name="app.source.getcontact"/></queries>\n    <application|' "$M"
+            fi
+          fi
           grep -q 'SYSTEM_ALERT_WINDOW' "$M" || \
             sed -i 's|<application|<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n    <application|' "$M"
           # Caller ID + blocking service, and the AdMob app id (Google's test id for now).

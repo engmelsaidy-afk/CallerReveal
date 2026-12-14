@@ -28,7 +28,11 @@ class _AccountScreenState extends State<AccountScreen> {
   late String _name = widget.me['display_name'] as String? ?? '';
   bool _busy = false;
 
-  String? get _email => Supabase.instance.client.auth.currentUser?.email;
+  // The account has an email only after Google is linked (phone accounts have an empty email "").
+  String? get _email {
+    final e = Supabase.instance.client.auth.currentUser?.email ?? '';
+    return e.isNotEmpty ? e : null;
+  }
 
   Future<void> _linkGoogle() async {
     setState(() => _busy = true);
@@ -237,15 +241,17 @@ class _AccountScreenState extends State<AccountScreen> {
               title: Text(_email == null ? 'اربط حساب جوجل' : 'مربوط بجوجل'),
               subtitle: Text(_email ?? 'علشان تقدر تدخل بجوجل من غير كود.',
                   textDirection: _email == null ? null : TextDirection.ltr),
-              trailing: _email == null ? const Icon(Icons.link) : const Icon(Icons.check_circle, color: Colors.green),
+              trailing: _email == null
+                  ? FilledButton(onPressed: _busy ? null : _linkGoogle, child: const Text('اربط'))
+                  : const Icon(Icons.check_circle, color: Colors.green),
               onTap: _busy || _email != null ? null : _linkGoogle,
             ),
           ),
           Card(
             child: ListTile(
-              leading: const Icon(Icons.bug_report_outlined),
-              title: const Text('سجل التشخيص'),
-              subtitle: const Text('لو فيه مشكلة، ابعت السجل وهنعرف السبب.'),
+              leading: const Icon(Icons.support_agent),
+              title: const Text('بلّغ عن مشكلة'),
+              subtitle: const Text('لو فيه حاجة مش شغالة، قولّنا.'),
               trailing: const Icon(Icons.chevron_left),
               onTap: () => Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => const LogScreen())),

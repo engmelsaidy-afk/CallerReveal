@@ -285,7 +285,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
               ),
             const SizedBox(height: 24),
             Text(
-              'رقمك هيتسجل باسمك اللي هتختاره. مش بنرفع جهات الاتصال بتاعتك.',
+              'رقمك هيتسجل باسمك اللي هتختاره.',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall,
             ),

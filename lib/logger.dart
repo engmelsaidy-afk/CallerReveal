@@ -46,7 +46,7 @@ class Log {
   }
 
   static Future<Map<String, dynamic>> device() async {
-    final base = <String, dynamic>{'app': appVersionLabel, 'platform': Platform.operatingSystem};
+    final base = <String, dynamic>{'app': appBuildInfo, 'platform': Platform.operatingSystem};
     if (!Platform.isAndroid) return base;
     try {
       final d = await _ch.invokeMapMethod<String, dynamic>('deviceInfo');

@@ -60,7 +60,7 @@ class ScreeningService : CallScreeningService() {
     // Last call checked, so the app can show "last call: 3:40 PM - result".
     private fun record(result: String, detail: String = "") {
         Log.i("CallerRevealCID", result)
-        CrLog.add(this, "📞 ${lastNumber} → $result $detail".trim())
+        if (result != "started") CrLog.add(this, "📞 ${lastNumber} → $result $detail".trim())
         getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong("last_time", System.currentTimeMillis())
             .putString("last_result", result)
@@ -81,12 +81,25 @@ class ScreeningService : CallScreeningService() {
 
         val raw = details.handle?.schemeSpecificPart
         val number = toE164(raw)
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (number == null) {
-            record(if (raw.isNullOrBlank()) "hidden_number" else "bad_number")
-            respondToCall(details, allow); return
+            if (!raw.isNullOrBlank()) {
+                record("bad_number"); respondToCall(details, allow); return
+            }
+            // Hidden number: nothing to look up. Block it if the user asked, else say so.
+            if (prefs.getBoolean("block_hidden", false)) {
+                respondToCall(details, CallResponse.Builder()
+                    .setDisallowCall(true).setRejectCall(true).setSkipNotification(true).build())
+                record("hidden_blocked")
+                post(CHANNEL_BLOCKED, 7001, "🚫 اتحظرت مكالمة من رقم مخفي", "احظر الأرقام المخفية: شغال", high = false)
+            } else {
+                respondToCall(details, allow)
+                record("hidden_number")
+                showOrNotify("hidden", CallerOverlay.Kind.UNCONFIRMED, "📵 رقم مخفي", "المتصل مخبّي رقمه", null, null)
+            }
+            return
         }
 
-        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val blocked = prefs.getStringSet("blocked", emptySet()) ?: emptySet()
         if (number in blocked) {
             respondToCall(
@@ -124,12 +137,16 @@ class ScreeningService : CallScreeningService() {
                 val ms = System.currentTimeMillis() - started
                 if (res == null) {
                     record("server_error", "(${ms}ms)")
+                    showOrNotify("srv", CallerOverlay.Kind.UNCONFIRMED, display(number),
+                        "مقدرناش نوصل للسيرفر دلوقتي", null, null)
                 } else {
                     val how = notifyCaller(number, res)
-                    record(if (how == null) "no_data" else "shown", "(${ms}ms ${how ?: ""})")
+                    record(if (how.startsWith("unknown")) "no_data" else "shown", "(${ms}ms $how)")
                 }
             } catch (e: Exception) {
                 record("network_error: ${e.javaClass.simpleName}", "(${System.currentTimeMillis() - started}ms)")
+                showOrNotify("net", CallerOverlay.Kind.UNCONFIRMED, display(number),
+                    "مفيش إنترنت، مقدرناش نعرف المتصل", null, null)
             } finally {
                 Handler(Looper.getMainLooper()).post { answer() }
             }
@@ -171,9 +188,15 @@ class ScreeningService : CallScreeningService() {
         else -> null
     }
 
-    // Returns how it was shown ("overlay red", "notification gray") or null when there's nothing to show.
-    private fun notifyCaller(number: String, r: JSONObject): String? {
-        if (r.optBoolean("removed")) return null
+    // Shows the colored card (or a notification if the card isn't allowed). Returns what was shown.
+    private fun showOrNotify(tag: String, kind: CallerOverlay.Kind, title: String, line1: String,
+                             line2: String?, hint: String?): String {
+        if (CallerOverlay.show(this, kind, title, line1, line2, hint)) return "$tag overlay ${kind.name.lowercase()}"
+        post(CHANNEL_CALLS, (tag + title).hashCode(), title, listOfNotNull(line1, line2).joinToString(" · "), high = true)
+        return "$tag notification ${kind.name.lowercase()}"
+    }
+
+    private fun notifyCaller(number: String, r: JSONObject): String {
         fun str(k: String) = r.optString(k).takeIf { it.isNotBlank() && it != "null" }
         val confirmedName = str("best_name")
         val name = confirmedName ?: str("top_name")
@@ -184,12 +207,18 @@ class ScreeningService : CallScreeningService() {
         val reports = r.optInt("spam_reports")
         val reason = reasonText(str("spam_reason"))
 
+        if (name == null && score < 25) {
+            // Unknown number: gray card, and ask to add a name after the call.
+            askForName(number)
+            return showOrNotify("unknown", CallerOverlay.Kind.UNCONFIRMED, "رقم مش معروف لسه",
+                display(number), null, "بعد المكالمة: أضف اسمه وساعد غيرك")
+        }
+
         val kind = when {
             score >= 60 -> CallerOverlay.Kind.SPAM
             score >= 25 -> CallerOverlay.Kind.SUSPICIOUS
-            name != null && confirmed -> CallerOverlay.Kind.CONFIRMED
-            name != null -> CallerOverlay.Kind.UNCONFIRMED
-            else -> return null // nothing useful to show
+            confirmed -> CallerOverlay.Kind.CONFIRMED
+            else -> CallerOverlay.Kind.UNCONFIRMED
         }
         val title = when (kind) {
             CallerOverlay.Kind.SPAM -> "⚠️ سبام" + (name?.let { ": $it" } ?: "")
@@ -198,10 +227,34 @@ class ScreeningService : CallScreeningService() {
         }
         val line1 = display(number) + if (name != null && !confirmed) " · غير مؤكد" else ""
         val line2 = if (score >= 25) "$reports بلاغ" + (reason?.let { " · $it" } ?: "") else null
+        return showOrNotify("known", kind, title, line1, line2, null)
+    }
 
-        if (CallerOverlay.show(this, kind, title, line1, line2)) return "overlay ${kind.name.lowercase()}"
-        post(CHANNEL_CALLS, number.hashCode(), title, listOfNotNull(line1, line2).joinToString(" · "), high = true)
-        return "notification ${kind.name.lowercase()}"
+    // "Who called you from •••951? Add the name" - opens the number in the app.
+    private fun askForName(number: String) {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel("ask_name") == null) {
+            nm.createNotificationChannel(
+                NotificationChannel("ask_name", "اقتراح إضافة اسم", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val intent = (packageManager.getLaunchIntentForPackage(packageName) ?: return).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("open_number", number)
+        }
+        val pi = PendingIntent.getActivity(this, number.hashCode(), intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        @Suppress("DEPRECATION")
+        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, "ask_name")
+                else Notification.Builder(this)
+        b.setSmallIcon(applicationInfo.icon)
+            .setContentTitle("مين اللي كلمك من ${CrLog.mask(number)}؟")
+            .setContentText("أضف اسمه وساعد غيرك 🙌 وتكسب نقاط لما يتأكد")
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+        try {
+            nm.notify(("ask" + number).hashCode(), b.build())
+        } catch (e: SecurityException) {
+        }
     }
 
     private fun notifyBlocked(number: String) {

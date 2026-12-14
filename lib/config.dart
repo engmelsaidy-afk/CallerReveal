@@ -16,5 +16,6 @@ const googleWebClientId =
 const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: 'dev');
 const appBuild = String.fromEnvironment('APP_BUILD', defaultValue: '0');
 const appIsTest = bool.fromEnvironment('APP_TEST', defaultValue: true);
-const appVersionLabel =
-    appIsTest ? 'نسخة $appVersion (تجربة $appBuild)' : 'نسخة $appVersion';
+// What users see. The build number stays internal (it goes with problem reports).
+const appVersionLabel = 'نسخة $appVersion';
+const appBuildInfo = '$appVersion build $appBuild${appIsTest ? ' test' : ''}';

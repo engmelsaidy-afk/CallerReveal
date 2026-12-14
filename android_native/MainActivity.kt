@@ -18,6 +18,24 @@ class MainActivity : FlutterActivity() {
     private val roleRequest = 4101
     private var pendingRole: MethodChannel.Result? = null
 
+    // Number from the "who called you? add the name" notification.
+    private var pendingNumber: String? = null
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        pendingNumber = intent?.getStringExtra("open_number")
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("open_number")?.let { pendingNumber = it }
+    }
+
+    private val otherCallerApps = mapOf(
+        "com.truecaller" to "Truecaller",
+        "app.source.getcontact" to "Getcontact",
+    )
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "callerreveal/native")
@@ -74,6 +92,46 @@ class MainActivity : FlutterActivity() {
                             "notifications" to notificationsAllowed(),
                         )
                     )
+                    "takePendingNumber" -> {
+                        result.success(pendingNumber); pendingNumber = null
+                    }
+                    "settings" -> result.success(
+                        mapOf("blockHidden" to prefs.getBoolean("block_hidden", false))
+                    )
+                    "setBlockHidden" -> {
+                        prefs.edit().putBoolean("block_hidden", call.argument<Boolean>("on") == true).apply()
+                        result.success(null)
+                    }
+                    "testOverlay" -> {
+                        val kind = CallerOverlay.Kind.valueOf(call.argument<String>("kind") ?: "UNCONFIRMED")
+                        val shown = CallerOverlay.show(
+                            this, kind,
+                            call.argument<String>("title") ?: "",
+                            call.argument<String>("line1") ?: "",
+                            call.argument<String>("line2"),
+                            call.argument<String>("hint"),
+                        )
+                        result.success(shown)
+                    }
+                    "otherCallerApps" -> {
+                        val found = otherCallerApps.filter { (pkg, _) ->
+                            try {
+                                packageManager.getPackageInfo(pkg, 0); true
+                            } catch (e: Exception) {
+                                false
+                            }
+                        }.map { (pkg, name) -> mapOf("package" to pkg, "name" to name) }
+                        result.success(found)
+                    }
+                    "openAppSettings" -> {
+                        val pkg = call.argument<String>("package") ?: packageName
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
+                        result.success(null)
+                    }
+                    "openDefaultApps" -> {
+                        startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                        result.success(null)
+                    }
                     "requestOverlay" -> {
                         if (!CallerOverlay.allowed(this) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                             startActivity(

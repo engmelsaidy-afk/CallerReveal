@@ -4,9 +4,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../ads.dart';
 import '../api.dart';
+import '../logger.dart';
 import '../native.dart';
 import '../phone_utils.dart';
 import 'account_screen.dart';
+import 'caller_id_screen.dart';
 import 'blocks_screen.dart';
 import 'invite_screen.dart';
 import 'number_screen.dart';
@@ -45,6 +47,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     NativeCallerId.sync();
     _refreshCid();
+    _openPendingNumber();
     if (AuthNotice.fromSignup) {
       AuthNotice.fromSignup = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -58,7 +61,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshCid();
+    if (state == AppLifecycleState.resumed) {
+      _refreshCid();
+      _openPendingNumber();
+    }
   }
 
   @override
@@ -66,6 +72,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _number.dispose();
     super.dispose();
+  }
+
+  /// Opened from "who called you? add the name": show that number, ready to add a name.
+  Future<void> _openPendingNumber() async {
+    final e164 = await NativeCallerId.takePendingNumber();
+    if (e164 == null || !mounted) return;
+    Log.add('opened from add-name notification');
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => NumberScreen(e164: e164, result: const {'has_data': false}),
+    ));
   }
 
   Future<void> _refreshCid() async {
@@ -347,7 +363,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             },
                             child: const Text('النافذة\nالملوّنة', textAlign: TextAlign.center),
                           )
-                        : const Icon(Icons.check_circle, color: Colors.green),
+                        : const Icon(Icons.chevron_left),
+                onTap: _cid['role'] == true
+                    ? () async {
+                        await Navigator.of(context)
+                            .push(MaterialPageRoute(builder: (_) => const CallerIdScreen()));
+                        _refreshCid();
+                      }
+                    : null,
               ),
             ),
           if (!_isPro)

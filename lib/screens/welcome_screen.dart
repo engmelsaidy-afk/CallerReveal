@@ -33,7 +33,7 @@ class WelcomeScreen extends StatelessWidget {
             const SizedBox(height: 20),
             Text('CallerReveal', textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
             const SizedBox(height: 8),
-            const Text('اعرف مين بيتصل بيك، واتحمى من السبام', textAlign: TextAlign.center),
+            const Text('قبل ما ترد.. اعرف مين', textAlign: TextAlign.center),
             const SizedBox(height: 48),
             FilledButton.icon(
               onPressed: () => _open(context, true),
@@ -47,9 +47,6 @@ class WelcomeScreen extends StatelessWidget {
               label: const Text('تسجيل الدخول'),
             ),
             const SizedBox(height: 32),
-            Text('مش بنرفع جهات الاتصال بتاعتك.',
-                textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
-            const SizedBox(height: 4),
             Text(appVersionLabel,
                 textAlign: TextAlign.center,
                 textDirection: TextDirection.ltr,

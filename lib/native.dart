@@ -39,6 +39,43 @@ class NativeCallerId {
     } catch (_) {}
   }
 
+  static Future<T?> _call<T>(String method, [Map<String, dynamic>? args]) async {
+    if (!available) return null;
+    try {
+      return await _ch.invokeMethod<T>(method, args);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> blockHidden() async {
+    final m = await _call<Map>('settings');
+    return m?['blockHidden'] == true;
+  }
+
+  static Future<void> setBlockHidden(bool on) => _call('setBlockHidden', {'on': on});
+
+  /// Shows a sample colored card. kind: SPAM, SUSPICIOUS, CONFIRMED, UNCONFIRMED.
+  static Future<bool> testOverlay(String kind, String title, String line1,
+      {String? line2, String? hint}) async {
+    return await _call<bool>('testOverlay',
+            {'kind': kind, 'title': title, 'line1': line1, 'line2': line2, 'hint': hint}) ??
+        false;
+  }
+
+  /// Other caller ID apps on this phone (Truecaller, Getcontact) whose popup may cover ours.
+  static Future<List<Map<String, String>>> otherCallerApps() async {
+    final l = await _call<List>('otherCallerApps') ?? const [];
+    return l.map((e) => Map<String, String>.from(e as Map)).toList();
+  }
+
+  static Future<void> openAppSettings(String package) => _call('openAppSettings', {'package': package});
+
+  static Future<void> openDefaultApps() => _call('openDefaultApps');
+
+  /// Number from the "who called you? add the name" notification, if the app was opened from it.
+  static Future<String?> takePendingNumber() => _call<String>('takePendingNumber');
+
   /// Makes sure this phone has its own token and the latest block list.
   /// Safe to call often; errors are ignored (the app keeps working without it).
   static Future<void> sync() async {
