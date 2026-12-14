@@ -53,6 +53,9 @@ jobs:
           # Our Android code (caller ID service + bridge to the app).
           K=$(dirname "$(find android/app/src/main -name 'MainActivity.kt' | head -1)")
           cp android_native/*.kt "$K/"
+          # Release shrinking (R8) removes WorkManager's database class (used by the ads SDK)
+          # and the app crashes on start. Keep it.
+          cp android_native/proguard-rules.pro android/app/proguard-rules.pro
           grep -n 'ScreeningService\|POST_NOTIFICATIONS\|APPLICATION_ID' "$M"
 
       - name: Get packages
@@ -186,4 +189,4 @@ jobs:
             adb logcat -d -b crash > crash.txt || true
             adb logcat -d | grep -E "AndroidRuntime|FATAL|flutter" | tail -80 > app.txt || true
             echo "===== CRASH LOG ====="; cat crash.txt; echo "===== APP LOG ====="; cat app.txt
-            adb shell pidof com.callerreveal.app && echo "APP IS RUNNING" || echo "APP NOT RUNNING"
+            adb shell pidof com.callerreveal.app && echo "APP IS RUNNING" || (echo "APP NOT RUNNING - it crashed" && exit 1)
