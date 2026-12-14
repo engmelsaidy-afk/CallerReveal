@@ -373,10 +373,11 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('اكسب بحث إضافي', style: theme.textTheme.titleMedium),
+                  Text('اكسب نقاط', style: theme.textTheme.titleMedium),
                   const SizedBox(height: 8),
                   const Text(
-                    'صوّت على أسماء الأرقام، ولما الاسم اللي أكدته يتأكد من مستخدمين تانيين، بتاخد بحث زيادة في اليوم.',
+                    'شوف إعلان، أو ادعي أصحابك، أو أكّد أسماء الأرقام بـ ✓. '
+                    'ونقاطك تستخدمها في البحث بعد ما المجاني يخلص، وفي "مين بحث عن رقمي".',
                   ),
                 ],
               ),
