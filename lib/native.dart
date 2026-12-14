@@ -31,6 +31,14 @@ class NativeCallerId {
     return ok ?? false;
   }
 
+  /// Opens Android's "Display over other apps" page for the colored caller card.
+  static Future<void> requestOverlay() async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod('requestOverlay');
+    } catch (_) {}
+  }
+
   /// Makes sure this phone has its own token and the latest block list.
   /// Safe to call often; errors are ignored (the app keeps working without it).
   static Future<void> sync() async {

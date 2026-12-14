@@ -1,9 +1,14 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../api.dart';
+import '../config.dart';
+import '../logger.dart';
+import 'log_screen.dart';
 import 'name_screen.dart';
 
 /// My photo, my name and (for Pro) private search.
@@ -22,6 +27,35 @@ class _AccountScreenState extends State<AccountScreen> {
   late bool _private = widget.me['private_search'] == true;
   late String _name = widget.me['display_name'] as String? ?? '';
   bool _busy = false;
+
+  String? get _email => Supabase.instance.client.auth.currentUser?.email;
+
+  Future<void> _linkGoogle() async {
+    setState(() => _busy = true);
+    try {
+      final google = GoogleSignIn(serverClientId: googleWebClientId);
+      await google.signOut();
+      final account = await google.signIn();
+      if (account == null) return;
+      final idToken = (await account.authentication).idToken;
+      if (idToken == null) {
+        _snack('جوجل ما رجّعش بيانات الحساب. جرّب تاني.');
+        return;
+      }
+      await Api.linkGoogle(idToken);
+      await Supabase.instance.client.auth.refreshSession();
+      Log.add('google linked');
+      _snack('تمام! من دلوقتي تقدر تدخل بجوجل على طول.');
+      if (mounted) setState(() {});
+    } on ApiError catch (e) {
+      _snack(e.message);
+    } catch (e) {
+      Log.add('link google error $e');
+      _snack('الربط فشل. جرّب تاني.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   bool get _canPrivate =>
       ((widget.me['pro_features'] as List?) ?? const []).contains('private_search');
@@ -197,6 +231,31 @@ class _AccountScreenState extends State<AccountScreen> {
               onChanged: _busy || !_canPrivate ? null : _setPrivate,
             ),
           ),
+          Card(
+            child: ListTile(
+              leading: const Text('G', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 22)),
+              title: Text(_email == null ? 'اربط حساب جوجل' : 'مربوط بجوجل'),
+              subtitle: Text(_email ?? 'علشان تقدر تدخل بجوجل من غير كود.',
+                  textDirection: _email == null ? null : TextDirection.ltr),
+              trailing: _email == null ? const Icon(Icons.link) : const Icon(Icons.check_circle, color: Colors.green),
+              onTap: _busy || _email != null ? null : _linkGoogle,
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.bug_report_outlined),
+              title: const Text('سجل التشخيص'),
+              subtitle: const Text('لو فيه مشكلة، ابعت السجل وهنعرف السبب.'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const LogScreen())),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(appVersionLabel,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+          SizedBox(height: 16 + MediaQuery.of(context).viewPadding.bottom),
         ],
       ),
     );

@@ -58,15 +58,19 @@ class ScreeningService : CallScreeningService() {
     }
 
     // Last call checked, so the app can show "last call: 3:40 PM - result".
-    private fun record(result: String) {
+    private fun record(result: String, detail: String = "") {
         Log.i("CallerRevealCID", result)
+        CrLog.add(this, "📞 ${lastNumber} → $result $detail".trim())
         getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong("last_time", System.currentTimeMillis())
             .putString("last_result", result)
             .apply()
     }
 
+    private var lastNumber = ""
+
     override fun onScreenCall(details: Call.Details) {
+        lastNumber = CrLog.mask(details.handle?.schemeSpecificPart ?: "")
         record("started")
         val allow = CallResponse.Builder().build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
@@ -93,7 +97,7 @@ class ScreeningService : CallScreeningService() {
                     .setSkipNotification(true)
                     .build()
             )
-            record("blocked")
+            record("blocked", "rejected")
             notifyBlocked(number)
             return
         }
@@ -113,16 +117,19 @@ class ScreeningService : CallScreeningService() {
             if (responded.compareAndSet(false, true)) respondToCall(details, allow)
         }
         Handler(Looper.getMainLooper()).postDelayed({ answer() }, 4000)
+        val started = System.currentTimeMillis()
         thread {
             try {
                 val res = lookup(url, key, token, number)
+                val ms = System.currentTimeMillis() - started
                 if (res == null) {
-                    record("server_error")
+                    record("server_error", "(${ms}ms)")
                 } else {
-                    record(if (notifyCaller(number, res)) "shown" else "no_data")
+                    val how = notifyCaller(number, res)
+                    record(if (how == null) "no_data" else "shown", "(${ms}ms ${how ?: ""})")
                 }
             } catch (e: Exception) {
-                record("network_error: ${e.javaClass.simpleName}")
+                record("network_error: ${e.javaClass.simpleName}", "(${System.currentTimeMillis() - started}ms)")
             } finally {
                 Handler(Looper.getMainLooper()).post { answer() }
             }
@@ -164,23 +171,37 @@ class ScreeningService : CallScreeningService() {
         else -> null
     }
 
-    private fun notifyCaller(number: String, r: JSONObject): Boolean {
-        if (r.optBoolean("removed")) return false
-        val name = r.optString("best_name").takeIf { it.isNotBlank() && it != "null" }
+    // Returns how it was shown ("overlay red", "notification gray") or null when there's nothing to show.
+    private fun notifyCaller(number: String, r: JSONObject): String? {
+        if (r.optBoolean("removed")) return null
+        fun str(k: String) = r.optString(k).takeIf { it.isNotBlank() && it != "null" }
+        val confirmedName = str("best_name")
+        val name = confirmedName ?: str("top_name")
+        val confidence = str("confidence") ?: "unconfirmed"
+        val confirmed = confirmedName != null &&
+            confidence in setOf("verified", "owner_confirmed", "likely")
         val score = r.optInt("spam_score")
         val reports = r.optInt("spam_reports")
-        val reason = reasonText(r.optString("spam_reason"))
-        if (name == null && score < 25) return false // nothing useful to show
+        val reason = reasonText(str("spam_reason"))
 
-        val title = when {
-            score >= 60 -> "⚠️ سبام: ${name ?: display(number)}"
-            score >= 25 -> "⚠️ مشبوه: ${name ?: display(number)}"
-            else -> "📞 $name"
+        val kind = when {
+            score >= 60 -> CallerOverlay.Kind.SPAM
+            score >= 25 -> CallerOverlay.Kind.SUSPICIOUS
+            name != null && confirmed -> CallerOverlay.Kind.CONFIRMED
+            name != null -> CallerOverlay.Kind.UNCONFIRMED
+            else -> return null // nothing useful to show
         }
-        val lines = mutableListOf(display(number))
-        if (score >= 25) lines += "$reports بلاغ" + (reason?.let { " · $it" } ?: "")
-        post(CHANNEL_CALLS, number.hashCode(), title, lines.joinToString(" · "), high = true)
-        return true
+        val title = when (kind) {
+            CallerOverlay.Kind.SPAM -> "⚠️ سبام" + (name?.let { ": $it" } ?: "")
+            CallerOverlay.Kind.SUSPICIOUS -> "⚠️ مشبوه" + (name?.let { ": $it" } ?: "")
+            else -> name!!
+        }
+        val line1 = display(number) + if (name != null && !confirmed) " · غير مؤكد" else ""
+        val line2 = if (score >= 25) "$reports بلاغ" + (reason?.let { " · $it" } ?: "") else null
+
+        if (CallerOverlay.show(this, kind, title, line1, line2)) return "overlay ${kind.name.lowercase()}"
+        post(CHANNEL_CALLS, number.hashCode(), title, listOfNotNull(line1, line2).joinToString(" · "), high = true)
+        return "notification ${kind.name.lowercase()}"
     }
 
     private fun notifyBlocked(number: String) {

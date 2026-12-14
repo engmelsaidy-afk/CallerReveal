@@ -5,7 +5,9 @@ import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -27,6 +29,7 @@ class MainActivity : FlutterActivity() {
                             "supported" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q),
                             "role" to roleHeld(),
                             "notifications" to notificationsAllowed(),
+                            "overlay" to CallerOverlay.allowed(this),
                             "configured" to (prefs.getString("device_token", null) != null),
                             "lastTime" to prefs.getLong("last_time", 0L),
                             "lastResult" to prefs.getString("last_result", null),
@@ -53,6 +56,32 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "deviceToken" -> result.success(prefs.getString("device_token", null))
+                    "log" -> {
+                        CrLog.appendLine(this, call.argument<String>("line") ?: "")
+                        result.success(null)
+                    }
+                    "readLog" -> result.success(CrLog.read(this))
+                    "clearLog" -> {
+                        CrLog.clear(this); result.success(null)
+                    }
+                    "deviceInfo" -> result.success(
+                        mapOf(
+                            "model" to "${Build.MANUFACTURER} ${Build.MODEL}",
+                            "android" to Build.VERSION.RELEASE,
+                            "sdk" to Build.VERSION.SDK_INT,
+                            "caller_id" to roleHeld(),
+                            "overlay" to CallerOverlay.allowed(this),
+                            "notifications" to notificationsAllowed(),
+                        )
+                    )
+                    "requestOverlay" -> {
+                        if (!CallerOverlay.allowed(this) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            startActivity(
+                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                            )
+                        }
+                        result.success(null)
+                    }
                     "clear" -> {
                         prefs.edit().clear().apply()
                         result.success(null)

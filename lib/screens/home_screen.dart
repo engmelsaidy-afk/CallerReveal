@@ -24,7 +24,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _number = TextEditingController();
   late int? _left = widget.me['searches_left'] as int?;
   late int _points = (widget.me['points'] as num?)?.toInt() ?? 0;
@@ -42,6 +42,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     NativeCallerId.sync();
     _refreshCid();
     if (AuthNotice.fromSignup) {
@@ -56,7 +57,13 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshCid();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _number.dispose();
     super.dispose();
   }
@@ -90,6 +97,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _enableCid() async {
     final ok = await NativeCallerId.requestRole();
     await NativeCallerId.sync();
+    if (ok) await NativeCallerId.requestOverlay();
     await _refreshCid();
     _snack(ok
         ? 'تمام! هيظهر اسم المتصل، والأرقام المحظورة هتترفض لوحدها.'
@@ -329,9 +337,17 @@ class _HomeScreenState extends State<HomeScreen> {
                 subtitle: Text(_cid['role'] == true
                     ? 'شغال ✓ الاسم بيظهر وقت المكالمة، والمحظورين بيترفضوا.${_lastCall()}'
                     : 'فعّلها علشان تعرف مين بيتصل وقت الرنة، وتترفض مكالمات المحظورين.'),
-                trailing: _cid['role'] == true
-                    ? const Icon(Icons.check_circle, color: Colors.green)
-                    : FilledButton(onPressed: _enableCid, child: const Text('فعّل')),
+                trailing: _cid['role'] != true
+                    ? FilledButton(onPressed: _enableCid, child: const Text('فعّل'))
+                    : _cid['overlay'] == false
+                        ? TextButton(
+                            onPressed: () async {
+                              await NativeCallerId.requestOverlay();
+                              _snack('فعّل "الظهور فوق التطبيقات" لـ CallerReveal، وارجع.');
+                            },
+                            child: const Text('النافذة\nالملوّنة', textAlign: TextAlign.center),
+                          )
+                        : const Icon(Icons.check_circle, color: Colors.green),
               ),
             ),
           if (!_isPro)

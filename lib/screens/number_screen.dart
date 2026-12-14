@@ -242,6 +242,16 @@ class _NumberScreenState extends State<NumberScreen> {
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
     final isMine = r['is_mine'] == true;
+    // No confirmed name yet: show the name most people marked ✓, labelled "unconfirmed".
+    Map<String, dynamic>? top;
+    if (name == null) {
+      for (final n in names) {
+        if (n['status'] == 'hidden') continue;
+        final c = (n['correct'] as num?)?.toInt() ?? 0;
+        if (top == null || c > ((top['correct'] as num?)?.toInt() ?? 0)) top = n;
+      }
+    }
+    final shownName = name ?? top?['name'] as String?;
     final hasData = r['has_data'] != false;
     final blocked = r['blocked'] == true;
     final photo = r['photo_url'] as String?;
@@ -260,7 +270,7 @@ class _NumberScreenState extends State<NumberScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(displayNumber(widget.e164), textDirection: TextDirection.ltr)),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.fromLTRB(20, 20, 20, 32 + MediaQuery.of(context).viewPadding.bottom),
         children: [
           if (removed)
             const Card(
@@ -281,21 +291,22 @@ class _NumberScreenState extends State<NumberScreen> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),
-            FilledButton.icon(
+            OutlinedButton.icon(
               onPressed: _busy ? null : _suggestName,
-              icon: const Icon(Icons.person_add_alt),
+              icon: Icon(Icons.person_add_alt, color: theme.colorScheme.primary),
               label: const Text('أضف اسم للرقم'),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: _busy || reported ? null : _pickReason,
-              icon: const Icon(Icons.report),
+              icon: Icon(Icons.report_outlined,
+                  color: reported ? null : theme.colorScheme.error),
               label: Text(reportLabel),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: _busy ? null : _toggleBlock,
-              icon: Icon(blocked ? Icons.lock_open : Icons.block),
+              icon: Icon(blocked ? Icons.lock_open : Icons.block, color: Colors.orange.shade800),
               label: Text(blocked ? 'فك الحظر' : 'احظر الرقم'),
             ),
           ] else ...[
@@ -314,8 +325,11 @@ class _NumberScreenState extends State<NumberScreen> {
                   child: Row(
                     children: [
                       Flexible(
-                        child: Text(name ?? 'اسم غير معروف',
-                            style: theme.textTheme.headlineSmall),
+                        child: Text(shownName ?? 'اسم غير معروف',
+                            style: theme.textTheme.headlineSmall?.copyWith(
+                                color: name == null && shownName != null
+                                    ? theme.colorScheme.onSurfaceVariant
+                                    : null)),
                       ),
                       if (r['owner_is_pro'] == true) ...[
                         const SizedBox(width: 6),
@@ -340,7 +354,9 @@ class _NumberScreenState extends State<NumberScreen> {
             Chip(
               avatar: Icon(r['confidence'] == 'disputed' ? Icons.report_problem_outlined : Icons.info_outline,
                   size: 18),
-              label: Text(_confidenceLabels[r['confidence']] ?? 'غير مؤكد'),
+              label: Text(name == null && shownName != null
+                  ? 'غير مؤكد · لسه محتاج تأكيد من مستخدمين'
+                  : (_confidenceLabels[r['confidence']] ?? 'غير مؤكد')),
             ),
             const SizedBox(height: 16),
             Card(
@@ -385,26 +401,27 @@ class _NumberScreenState extends State<NumberScreen> {
             else ...[
               OutlinedButton.icon(
                 onPressed: _busy ? null : _suggestName,
-                icon: const Icon(Icons.person_add_alt),
+                icon: Icon(Icons.person_add_alt, color: theme.colorScheme.primary),
                 label: const Text('أضف اسم تاني للرقم'),
               ),
               const SizedBox(height: 8),
-              FilledButton.icon(
+              OutlinedButton.icon(
                 onPressed: _busy || reported ? null : _pickReason,
-                icon: const Icon(Icons.report),
+                icon: Icon(Icons.report_outlined,
+                    color: reported ? null : theme.colorScheme.error),
                 label: Text(reportLabel),
-                style: FilledButton.styleFrom(backgroundColor: theme.colorScheme.error),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: _busy ? null : _toggleBlock,
-                icon: Icon(blocked ? Icons.lock_open : Icons.block),
+                icon: Icon(blocked ? Icons.lock_open : Icons.block, color: Colors.orange.shade800),
                 label: Text(blocked ? 'فك الحظر' : 'احظر الرقم'),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: _busy || reported ? null : () => _report('safe'),
-                icon: const Icon(Icons.thumb_up_alt_outlined),
+                icon: Icon(Icons.thumb_up_alt_outlined,
+                    color: reported ? null : Colors.green.shade700),
                 label: Text(myReport == 'safe' ? 'قلت إنها مكالمة مفيدة ✓' : 'مكالمة مفيدة، مش سبام'),
               ),
             ],

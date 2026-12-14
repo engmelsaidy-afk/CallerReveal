@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'api.dart';
 import 'config.dart';
+import 'logger.dart';
 import 'screens/home_screen.dart';
 import 'screens/name_screen.dart';
 import 'screens/phone_screen.dart';
@@ -13,6 +15,16 @@ import 'screens/welcome_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Unexpected errors go to the diagnostic log and are reported to the server.
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    Log.error(details.exception, details.stack);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    Log.error(error, stack);
+    return true;
+  };
+  Log.add('app start $appVersionLabel');
   if (supabaseUrl.isNotEmpty && supabaseKey.isNotEmpty) {
     await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
   }

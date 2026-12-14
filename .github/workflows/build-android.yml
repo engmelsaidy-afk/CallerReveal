@@ -49,6 +49,8 @@ jobs:
           sed -i 's|android:label="[^"]*"|android:label="CallerReveal"|' "$M"
           grep -q 'POST_NOTIFICATIONS' "$M" || \
             sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' "$M"
+          grep -q 'SYSTEM_ALERT_WINDOW' "$M" || \
+            sed -i 's|<application|<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n    <application|' "$M"
           # Caller ID + blocking service, and the AdMob app id (Google's test id for now).
           grep -q 'ScreeningService' "$M" || sed -i 's|</application>|        <service android:name=".ScreeningService" android:exported="true" android:permission="android.permission.BIND_SCREENING_SERVICE">\n            <intent-filter><action android:name="android.telecom.CallScreeningService"/></intent-filter>\n        </service>\n        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713"/>\n    </application>|' "$M"
           # Our Android code (caller ID service + bridge to the app).
@@ -134,8 +136,17 @@ jobs:
       - name: Build APK
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        # Version: the VERSION file (0.001, 0.002, ...) is raised by hand for each agreed release.
+        # Builds from 'next' are test builds: "0.002 (تجربة 57)".
         run: |
+          VERSION=$(tr -d ' \n' < VERSION)
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then TEST=false; else TEST=true; fi
+          echo "Version $VERSION build ${{ github.run_number }} test=$TEST"
           flutter build apk --release \
+            --build-name="$VERSION" --build-number=${{ github.run_number }} \
+            --dart-define=APP_VERSION="$VERSION" \
+            --dart-define=APP_BUILD=${{ github.run_number }} \
+            --dart-define=APP_TEST=$TEST \
             --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
             --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
 

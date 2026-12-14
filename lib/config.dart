@@ -11,3 +11,10 @@ const supabaseKey =
 // Google sign-in: the 'Web application' OAuth client (public, not a secret).
 const googleWebClientId =
     '390007922115-86abbrdllkfb2ktfnmleui5a5fn2msfn.apps.googleusercontent.com';
+
+// Version shown in the app. Set by the build (VERSION file + build number).
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: 'dev');
+const appBuild = String.fromEnvironment('APP_BUILD', defaultValue: '0');
+const appIsTest = bool.fromEnvironment('APP_TEST', defaultValue: true);
+const appVersionLabel =
+    appIsTest ? 'نسخة $appVersion (تجربة $appBuild)' : 'نسخة $appVersion';

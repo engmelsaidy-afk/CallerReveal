@@ -4,6 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:google_sign_in/google_sign_in.dart';
+
+import '../api.dart';
+import '../logger.dart';
 import '../phone_utils.dart';
 
 /// Why the phone screen is open.
@@ -96,6 +100,17 @@ class _PhoneScreenState extends State<PhoneScreen> {
     }
   }
 
+  /// Google sign-up stopped before the phone was confirmed: drop the empty account.
+  Future<void> _leaveGoogleSignup() async {
+    try {
+      await Api.discardEmpty();
+    } catch (_) {}
+    try {
+      await GoogleSignIn().signOut();
+    } catch (_) {}
+    await _auth.signOut();
+  }
+
   void _startTimer() {
     _timer?.cancel();
     setState(() => _wait = _resendSeconds);
@@ -130,8 +145,9 @@ class _PhoneScreenState extends State<PhoneScreen> {
         type: widget.mode == PhoneMode.linkGoogle ? OtpType.phoneChange : OtpType.sms,
       );
       if (widget.mode == PhoneMode.signup) AuthNotice.fromSignup = true;
-      // Back to the welcome screen's caller; AuthGate moves on once the session exists.
-      if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+      Log.add('code ok (${widget.mode.name})');
+      // Back to the first screen; AuthGate moves on once the session exists.
+      if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
     } on AuthException catch (e) {
       setState(() => _error = _authMessage(e));
     } catch (_) {
@@ -149,8 +165,10 @@ class _PhoneScreenState extends State<PhoneScreen> {
     if (m.contains('signup') || m.contains('not found') || m.contains('otp_disabled')) {
       return 'مفيش حساب بالرقم ده. ارجع واختار "تسجيل جديد".';
     }
+    Log.add('auth error ${e.code ?? ''} ${e.message}');
     if (m.contains('phone_exists') || m.contains('already') || m.contains('registered')) {
-      return 'الرقم ده مسجّل بحساب تاني. اخرج، وادخل بـ "عندي حساب" بالرقم ده.';
+      return 'الرقم ده عليه حساب بالفعل.\n'
+          'دوس "خروج"، وادخل من "تسجيل الدخول" بواتساب، وبعدين اربط جوجل من صفحة "حسابي".';
     }
     if (m.contains('expired') || m.contains('invalid')) return 'الكود غلط أو انتهت صلاحيته.';
     if (m.contains('rate') || m.contains('seconds')) return 'استنى شوية وجرّب تاني.';
@@ -162,7 +180,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
 
   String get _title => switch (widget.mode) {
         PhoneMode.signup => 'حساب جديد',
-        PhoneMode.login => 'عندي حساب',
+        PhoneMode.login => 'تسجيل الدخول',
         PhoneMode.linkGoogle => 'أكّد رقم موبايلك',
       };
 
@@ -175,7 +193,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
         title: Text(_title),
         actions: [
           if (linking)
-            TextButton(onPressed: () => _auth.signOut(), child: const Text('خروج')),
+            TextButton(onPressed: _leaveGoogleSignup, child: const Text('خروج')),
         ],
       ),
       body: SafeArea(

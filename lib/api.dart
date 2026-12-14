@@ -1,5 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'logger.dart';
+
 /// Error from the server, with an Arabic message ready to show.
 class ApiError implements Exception {
   ApiError(this.code, [this.extra = const {}]);
@@ -32,6 +34,12 @@ class ApiError implements Exception {
         return 'إنت بلّغت عن الرقم ده قبل كده.';
       case 'ads_limit':
         return 'خلصت إعلانات النقاط النهارده. ارجع بكرة.';
+      case 'email_in_use':
+        return 'الإيميل ده مربوط بحساب تاني.';
+      case 'bad_google_token':
+        return 'جوجل ما أكدش الحساب. جرّب تاني.';
+      case 'logs_limit':
+        return 'بعت سجلات كتير النهارده. جرّب بكرة.';
       case 'no_verified_phone':
         return 'لازم تأكد رقم موبايلك الأول.';
       case 'invalid_number':
@@ -65,6 +73,9 @@ class Api {
       final res = await Supabase.instance.client.functions
           .invoke('api', body: body, headers: headers);
       final data = res.data;
+      if (body['action'] != 'send_log' && body['action'] != 'report_error') {
+        Log.add('api ${body['action']} ok');
+      }
       if (data is Map<String, dynamic>) {
         if (data['error'] is String) throw ApiError(data['error'] as String, data);
         return data;
@@ -72,13 +83,15 @@ class Api {
       throw ApiError('server_error');
     } on FunctionException catch (e) {
       final details = e.details;
+      Log.add('api ${body['action']} -> ${e.status} ${details is Map ? details['error'] : ''}');
       if (details is Map && details['error'] is String) {
         throw ApiError(details['error'] as String, Map<String, dynamic>.from(details));
       }
       throw ApiError(e.status == 401 ? 'not_signed_in' : 'server_error');
     } on ApiError {
       rethrow;
-    } catch (_) {
+    } catch (e) {
+      Log.add('api ${body['action']} -> network ${e.runtimeType}');
       throw ApiError('network');
     }
   }
@@ -152,6 +165,21 @@ class Api {
         {'action': 'revoke_device', 'device_token': token},
         headers: {'x-device-token-call': '1'},
       );
+
+  /// Google sign-up/sign-in stopped before a phone was linked: delete that empty account.
+  static Future<Map<String, dynamic>> discardEmpty() => _call({'action': 'discard_empty'});
+
+  /// Adds a Google account to my (phone) account, so I can sign in with either.
+  static Future<Map<String, dynamic>> linkGoogle(String idToken) =>
+      _call({'action': 'link_google', 'id_token': idToken});
+
+  static Future<Map<String, dynamic>> sendLog(
+          {required String text, required String note, required Map<String, dynamic> device}) =>
+      _call({'action': 'send_log', 'text': text, 'note': note, 'device': device});
+
+  static Future<Map<String, dynamic>> reportError(
+          {required String message, required String stack, required Map<String, dynamic> device}) =>
+      _call({'action': 'report_error', 'message': message, 'stack': stack, 'device': device});
 
   /// Marks [nameId] as the most accurate name for the number.
   static Future<Map<String, dynamic>> chooseBest(String e164, int nameId) =>

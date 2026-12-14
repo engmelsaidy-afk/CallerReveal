@@ -27,6 +27,10 @@
 //   device_token                         -> long-lived token for the phone's caller ID service
 //   revoke_device { device_token }
 //   cid_lookup   { device_token, number } -> incoming call lookup, no login session needed
+//   discard_empty                        -> delete my account if it has no phone and no profile
+//   link_google  { id_token }            -> add a Google account to my account
+//   send_log     { text, note, device }  -> diagnostic log the user chose to send
+//   report_error { message, stack, device } -> automatic error report
 //
 // Phone numbers never reach the database: this function sends
 // HMAC-SHA256(NUMBER_HASH_KEY, "+E164") instead. The key is an Edge Function secret,
@@ -148,6 +152,27 @@ async function withPhoto(res: Response): Promise<Response> {
   if (!data || typeof data !== "object" || !("photo_path" in data)) return res;
   const { photo_path, ...rest } = data as Record<string, unknown>;
   return json({ ...rest, photo_url: await signedPhoto(photo_path) }, res.status);
+}
+
+// Google "Web application" client of this app (public value).
+const GOOGLE_WEB_CLIENT_ID =
+  "390007922115-86abbrdllkfb2ktfnmleui5a5fn2msfn.apps.googleusercontent.com";
+
+// Checks a Google ID token with Google and returns the verified email.
+async function googleEmail(idToken: string): Promise<string | null> {
+  try {
+    const r = await fetch(
+      "https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(idToken),
+    );
+    if (!r.ok) return null;
+    const t = await r.json();
+    if (t.aud !== GOOGLE_WEB_CLIENT_ID) return null;
+    if (t.email_verified !== true && t.email_verified !== "true") return null;
+    if (Number(t.exp) * 1000 < Date.now()) return null;
+    return typeof t.email === "string" ? t.email.toLowerCase() : null;
+  } catch {
+    return null;
+  }
 }
 
 const countryOf = (e164: string) => (e164.startsWith("+20") ? "EG" : "XX");
@@ -430,6 +455,58 @@ Deno.serve(async (req) => {
       if (res.status !== 200) return res;
       return json({ ok: true, device_token: token });
     }
+
+    case "discard_empty": {
+      const { data: empty } = await admin.rpc("api_is_empty_account", { p_user: user.id });
+      if (empty !== true) return json({ ok: true, deleted: false });
+      const { error } = await admin.auth.admin.deleteUser(user.id);
+      if (error) {
+        console.error("discard_empty", error.message);
+        return json({ error: "server_error" }, 500);
+      }
+      return json({ ok: true, deleted: true });
+    }
+
+    case "link_google": {
+      if (!own) return json({ error: "no_verified_phone" }, 400);
+      const email = await googleEmail(String(body.id_token ?? ""));
+      if (!email) return json({ error: "bad_google_token" }, 400);
+      if ((user.email ?? "").toLowerCase() === email) return json({ ok: true, email });
+
+      // Someone else has this email? Only an empty half-finished Google sign-up may be removed.
+      const { data: owner } = await admin.rpc("api_email_owner", { p_email: email });
+      if (owner?.user_id && owner.user_id !== user.id) {
+        if (owner.has_phone || owner.has_profile) return json({ error: "email_in_use" }, 400);
+        await admin.auth.admin.deleteUser(owner.user_id);
+      }
+      const { error } = await admin.auth.admin.updateUserById(user.id, {
+        email,
+        email_confirm: true,
+      });
+      if (error) {
+        console.error("link_google", error.message);
+        return json({ error: "server_error" }, 500);
+      }
+      return json({ ok: true, email });
+    }
+
+    case "send_log":
+      return rpc("api_send_log", {
+        p_user: user.id,
+        p_app: String((body.device as Record<string, unknown>)?.app ?? ""),
+        p_device: body.device ?? {},
+        p_note: String(body.note ?? "").slice(0, 300),
+        p_log: String(body.text ?? "").slice(0, 80000),
+      });
+
+    case "report_error":
+      return rpc("api_report_error", {
+        p_user: user.id,
+        p_app: String((body.device as Record<string, unknown>)?.app ?? ""),
+        p_device: body.device ?? {},
+        p_message: String(body.message ?? "").slice(0, 1000),
+        p_stack: String(body.stack ?? "").slice(0, 4000),
+      });
 
     default:
       return json({ error: "unknown_action" }, 400);
