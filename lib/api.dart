@@ -40,6 +40,8 @@ class ApiError implements Exception {
         return 'جوجل ما أكدش الحساب. جرّب تاني.';
       case 'logs_limit':
         return 'بعت سجلات كتير النهارده. جرّب بكرة.';
+      case 'too_many_correct':
+        return 'تقدر تختار ${extra['max'] ?? 5} أسامي صح بس للرقم ده. شيل علامة ✓ من اسم تاني الأول.';
       case 'bad_family_code':
         return 'كود العيلة غلط.';
       case 'family_inactive':
