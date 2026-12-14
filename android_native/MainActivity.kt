@@ -28,6 +28,8 @@ class MainActivity : FlutterActivity() {
                             "role" to roleHeld(),
                             "notifications" to notificationsAllowed(),
                             "configured" to (prefs.getString("device_token", null) != null),
+                            "lastTime" to prefs.getLong("last_time", 0L),
+                            "lastResult" to prefs.getString("last_result", null),
                         )
                     )
                     "requestRole" -> requestRole(result)

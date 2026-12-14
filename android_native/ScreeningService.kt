@@ -13,6 +13,10 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import java.util.concurrent.atomic.AtomicBoolean
 
 // Android calls this for every incoming call from a number that isn't in the contacts.
 // Blocked numbers (my list, cached on the phone) are rejected at once.
@@ -53,7 +57,17 @@ class ScreeningService : CallScreeningService() {
         }
     }
 
+    // Last call checked, so the app can show "last call: 3:40 PM - result".
+    private fun record(result: String) {
+        Log.i("CallerRevealCID", result)
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("last_time", System.currentTimeMillis())
+            .putString("last_result", result)
+            .apply()
+    }
+
     override fun onScreenCall(details: Call.Details) {
+        record("started")
         val allow = CallResponse.Builder().build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             details.callDirection != Call.Details.DIRECTION_INCOMING
@@ -61,8 +75,10 @@ class ScreeningService : CallScreeningService() {
             respondToCall(details, allow); return
         }
 
-        val number = toE164(details.handle?.schemeSpecificPart)
+        val raw = details.handle?.schemeSpecificPart
+        val number = toE164(raw)
         if (number == null) {
+            record(if (raw.isNullOrBlank()) "hidden_number" else "bad_number")
             respondToCall(details, allow); return
         }
 
@@ -77,21 +93,38 @@ class ScreeningService : CallScreeningService() {
                     .setSkipNotification(true)
                     .build()
             )
+            record("blocked")
             notifyBlocked(number)
             return
         }
 
-        // Let it ring right away (Android allows only a few seconds), then look it up.
-        respondToCall(details, allow)
-        val url = prefs.getString("url", null) ?: return
-        val key = prefs.getString("key", null) ?: return
-        val token = prefs.getString("device_token", null) ?: return
+        val url = prefs.getString("url", null)
+        val key = prefs.getString("key", null)
+        val token = prefs.getString("device_token", null)
+        if (url == null || key == null || token == null) {
+            record("not_configured")
+            respondToCall(details, allow); return
+        }
+
+        // Look the number up while Android waits (it allows about 5 seconds),
+        // then let the call ring. If the server is slow, ring anyway after 4 seconds.
+        val responded = AtomicBoolean(false)
+        val answer = {
+            if (responded.compareAndSet(false, true)) respondToCall(details, allow)
+        }
+        Handler(Looper.getMainLooper()).postDelayed({ answer() }, 4000)
         thread {
             try {
                 val res = lookup(url, key, token, number)
-                if (res != null) notifyCaller(number, res)
+                if (res == null) {
+                    record("server_error")
+                } else {
+                    record(if (notifyCaller(number, res)) "shown" else "no_data")
+                }
             } catch (e: Exception) {
-                // No internet or server busy: the call just rings without a name.
+                record("network_error: ${e.javaClass.simpleName}")
+            } finally {
+                Handler(Looper.getMainLooper()).post { answer() }
             }
         }
     }
@@ -111,7 +144,10 @@ class ScreeningService : CallScreeningService() {
                 .put("device_token", token)
                 .put("number", number)
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            if (conn.responseCode != 200) return null
+            if (conn.responseCode != 200) {
+                Log.w("CallerRevealCID", "server ${conn.responseCode}")
+                return null
+            }
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             return JSONObject(text)
         } finally {
@@ -128,13 +164,13 @@ class ScreeningService : CallScreeningService() {
         else -> null
     }
 
-    private fun notifyCaller(number: String, r: JSONObject) {
-        if (r.optBoolean("removed")) return
+    private fun notifyCaller(number: String, r: JSONObject): Boolean {
+        if (r.optBoolean("removed")) return false
         val name = r.optString("best_name").takeIf { it.isNotBlank() && it != "null" }
         val score = r.optInt("spam_score")
         val reports = r.optInt("spam_reports")
         val reason = reasonText(r.optString("spam_reason"))
-        if (name == null && score < 25) return // nothing useful to show
+        if (name == null && score < 25) return false // nothing useful to show
 
         val title = when {
             score >= 60 -> "⚠️ سبام: ${name ?: display(number)}"
@@ -144,6 +180,7 @@ class ScreeningService : CallScreeningService() {
         val lines = mutableListOf(display(number))
         if (score >= 25) lines += "$reports بلاغ" + (reason?.let { " · $it" } ?: "")
         post(CHANNEL_CALLS, number.hashCode(), title, lines.joinToString(" · "), high = true)
+        return true
     }
 
     private fun notifyBlocked(number: String) {
