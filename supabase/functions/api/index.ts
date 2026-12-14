@@ -31,6 +31,7 @@
 //   link_google  { id_token }            -> add a Google account to my account
 //   send_log     { text, note, device }  -> diagnostic log the user chose to send
 //   report_error { message, stack, device } -> automatic error report
+//   family_status / family_join { code } / family_leave / family_remove { member_id }
 //
 // Phone numbers never reach the database: this function sends
 // HMAC-SHA256(NUMBER_HASH_KEY, "+E164") instead. The key is an Edge Function secret,
@@ -507,6 +508,29 @@ Deno.serve(async (req) => {
         p_message: String(body.message ?? "").slice(0, 1000),
         p_stack: String(body.stack ?? "").slice(0, 4000),
       });
+
+    case "view":
+      if (!target) return json({ error: "invalid_number" }, 400);
+      return withPhoto(await rpc("api_view", {
+        p_user: user.id,
+        p_hash: targetHash,
+        p_country: countryOf(target),
+      }));
+
+    case "family_status":
+      return rpc("api_family_status", { p_user: user.id });
+
+    case "family_join":
+      return rpc("api_family_join", { p_user: user.id, p_code: String(body.code ?? "").slice(0, 20) });
+
+    case "family_leave":
+      return rpc("api_family_leave", { p_user: user.id });
+
+    case "family_remove": {
+      const member = String(body.member_id ?? "");
+      if (!/^[0-9a-f-]{36}$/.test(member)) return json({ error: "bad_request" }, 400);
+      return rpc("api_family_remove", { p_owner: user.id, p_member: member });
+    }
 
     default:
       return json({ error: "unknown_action" }, 400);

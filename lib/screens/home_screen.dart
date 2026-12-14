@@ -79,8 +79,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final e164 = await NativeCallerId.takePendingNumber();
     if (e164 == null || !mounted) return;
     Log.add('opened from add-name notification');
+    Map<String, dynamic> result;
+    try {
+      result = await Api.view(e164);
+    } catch (_) {
+      result = const {'has_data': false};
+    }
+    if (!mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => NumberScreen(e164: e164, result: const {'has_data': false}),
+      builder: (_) => NumberScreen(e164: e164, result: result),
     ));
   }
 

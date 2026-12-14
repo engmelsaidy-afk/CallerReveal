@@ -190,8 +190,8 @@ class ScreeningService : CallScreeningService() {
 
     // Shows the colored card (or a notification if the card isn't allowed). Returns what was shown.
     private fun showOrNotify(tag: String, kind: CallerOverlay.Kind, title: String, line1: String,
-                             line2: String?, hint: String?): String {
-        if (CallerOverlay.show(this, kind, title, line1, line2, hint)) return "$tag overlay ${kind.name.lowercase()}"
+                             line2: String?, hint: String?, number: String? = null): String {
+        if (CallerOverlay.show(this, kind, title, line1, line2, hint, number)) return "$tag overlay ${kind.name.lowercase()}"
         post(CHANNEL_CALLS, (tag + title).hashCode(), title, listOfNotNull(line1, line2).joinToString(" · "), high = true)
         return "$tag notification ${kind.name.lowercase()}"
     }
@@ -208,10 +208,12 @@ class ScreeningService : CallScreeningService() {
         val reason = reasonText(str("spam_reason"))
 
         if (name == null && score < 25) {
-            // Unknown number: gray card, and ask to add a name after the call.
-            askForName(number)
-            return showOrNotify("unknown", CallerOverlay.Kind.UNCONFIRMED, "رقم مش معروف لسه",
-                display(number), null, "بعد المكالمة: أضف اسمه وساعد غيرك")
+            // Unknown number: gray card with "add the name" (stays after the call).
+            // Without the card permission, a notification asks instead.
+            val how = showOrNotify("unknown", CallerOverlay.Kind.UNCONFIRMED, "رقم مش معروف لسه",
+                display(number), null, "تعرفه؟ أضف اسمه وساعد غيرك", number)
+            if (how.contains("notification")) askForName(number)
+            return how
         }
 
         val kind = when {
@@ -227,7 +229,8 @@ class ScreeningService : CallScreeningService() {
         }
         val line1 = display(number) + if (name != null && !confirmed) " · غير مؤكد" else ""
         val line2 = if (score >= 25) "$reports بلاغ" + (reason?.let { " · $it" } ?: "") else null
-        return showOrNotify("known", kind, title, line1, line2, null)
+        return showOrNotify("known", kind, title, line1, line2, null,
+            if (confirmed) null else number)
     }
 
     // "Who called you from •••951? Add the name" - opens the number in the app.

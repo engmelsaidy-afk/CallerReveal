@@ -40,6 +40,14 @@ class ApiError implements Exception {
         return 'جوجل ما أكدش الحساب. جرّب تاني.';
       case 'logs_limit':
         return 'بعت سجلات كتير النهارده. جرّب بكرة.';
+      case 'bad_family_code':
+        return 'كود العيلة غلط.';
+      case 'family_inactive':
+        return 'اشتراك العيلة ده مش شغال دلوقتي.';
+      case 'already_in_family':
+        return 'إنت في عيلة بالفعل. اخرج منها الأول.';
+      case 'family_full':
+        return 'العيلة دي مكتملة.';
       case 'no_verified_phone':
         return 'لازم تأكد رقم موبايلك الأول.';
       case 'invalid_number':
@@ -180,6 +188,16 @@ class Api {
   static Future<Map<String, dynamic>> reportError(
           {required String message, required String stack, required Map<String, dynamic> device}) =>
       _call({'action': 'report_error', 'message': message, 'stack': stack, 'device': device});
+
+  /// Shows a number without using a search (opened from the caller card).
+  static Future<Map<String, dynamic>> view(String e164) => _call({'action': 'view', 'number': e164});
+
+  static Future<Map<String, dynamic>> familyStatus() => _call({'action': 'family_status'});
+  static Future<Map<String, dynamic>> familyJoin(String code) =>
+      _call({'action': 'family_join', 'code': code});
+  static Future<Map<String, dynamic>> familyLeave() => _call({'action': 'family_leave'});
+  static Future<Map<String, dynamic>> familyRemove(String memberId) =>
+      _call({'action': 'family_remove', 'member_id': memberId});
 
   /// Marks [nameId] as the most accurate name for the number.
   static Future<Map<String, dynamic>> chooseBest(String e164, int nameId) =>
