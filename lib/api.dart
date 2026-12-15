@@ -64,6 +64,12 @@ class ApiError implements Exception {
         return 'الاسم ده مبقاش موجود. افتح الرقم تاني.';
       case 'not_signed_in':
         return 'لازم تسجل دخول تاني.';
+      case 'no_account':
+        return 'مفيش حساب بالرقم ده. ارجع واختار "تسجيل جديد".';
+      case 'phone_in_use':
+        return 'الرقم ده عليه حساب تاني بالفعل.';
+      case 'otp_daily_limit':
+        return 'وصلت للحد المسموح من محاولات التأكيد النهارده. جرّب بكرة.';
       case 'network':
         return 'مفيش اتصال بالإنترنت.';
       default:
@@ -105,6 +111,15 @@ class Api {
       throw ApiError('network');
     }
   }
+
+  // WhatsApp sign-in: works before there is an account.
+  static Future<Map<String, dynamic>> waStart(String e164, String mode, String nonce) => _call(
+      {'action': 'wa_start', 'number': e164, 'mode': mode, 'nonce': nonce},
+      headers: {'x-wa-auth': '1'});
+  static Future<Map<String, dynamic>> waTake(String id, String nonce, String e164) => _call(
+      {'action': 'wa_take', 'id': id, 'nonce': nonce, 'number': e164},
+      headers: {'x-wa-auth': '1'});
+  static Future<Map<String, dynamic>> scramble() => _call({'action': 'scramble'});
 
   static Future<Map<String, dynamic>> me() => _call({'action': 'me'});
 

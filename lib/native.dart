@@ -76,6 +76,14 @@ class NativeCallerId {
   /// Number from the "who called you? add the name" notification, if the app was opened from it.
   static Future<String?> takePendingNumber() => _call<String>('takePendingNumber');
 
+  /// 'add_name' when the app was opened from "who called you? add the name".
+  static Future<String?> takePendingAction() => _call<String>('takePendingAction');
+
+  /// Lets the app know when a call ends (for "who was it? add the name").
+  static Future<void> requestPhoneState() => _call('requestPhoneState');
+
+  static Future<void> setOnboarded() => _call('setOnboarded');
+
   /// Makes sure this phone has its own token and the latest block list.
   /// Safe to call often; errors are ignored (the app keeps working without it).
   static Future<void> sync() async {

@@ -20,15 +20,21 @@ class MainActivity : FlutterActivity() {
 
     // Number from the "who called you? add the name" notification.
     private var pendingNumber: String? = null
+    // "add_name": open the add-name box right away.
+    private var pendingAction: String? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         pendingNumber = intent?.getStringExtra("open_number")
+        pendingAction = intent?.getStringExtra("open_action")
         super.onCreate(savedInstanceState)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra("open_number")?.let { pendingNumber = it }
+        intent.getStringExtra("open_number")?.let {
+            pendingNumber = it
+            pendingAction = intent.getStringExtra("open_action")
+        }
     }
 
     private val otherCallerApps = mapOf(
@@ -48,6 +54,8 @@ class MainActivity : FlutterActivity() {
                             "role" to roleHeld(),
                             "notifications" to notificationsAllowed(),
                             "overlay" to CallerOverlay.allowed(this),
+                            "phoneState" to ScreeningService.phoneStateAllowed(this),
+                            "onboarded" to prefs.getBoolean("onboarded", false),
                             "configured" to (prefs.getString("device_token", null) != null),
                             "lastTime" to prefs.getLong("last_time", 0L),
                             "lastResult" to prefs.getString("last_result", null),
@@ -90,10 +98,24 @@ class MainActivity : FlutterActivity() {
                             "caller_id" to roleHeld(),
                             "overlay" to CallerOverlay.allowed(this),
                             "notifications" to notificationsAllowed(),
+                            "phone_state" to ScreeningService.phoneStateAllowed(this),
                         )
                     )
                     "takePendingNumber" -> {
                         result.success(pendingNumber); pendingNumber = null
+                    }
+                    "takePendingAction" -> {
+                        result.success(pendingAction); pendingAction = null
+                    }
+                    "requestPhoneState" -> {
+                        if (!ScreeningService.phoneStateAllowed(this)) {
+                            requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), 4103)
+                        }
+                        result.success(null)
+                    }
+                    "setOnboarded" -> {
+                        prefs.edit().putBoolean("onboarded", true).apply()
+                        result.success(null)
                     }
                     "settings" -> result.success(
                         mapOf("blockHidden" to prefs.getBoolean("block_hidden", false))

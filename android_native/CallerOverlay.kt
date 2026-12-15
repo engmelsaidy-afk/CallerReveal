@@ -32,8 +32,10 @@ object CallerOverlay {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
 
     // number: when set, the card has an "add the name" button that opens this number in the app.
+    // afterCall: centered card shown when the call ends ("who was it? add the name").
     fun show(context: Context, kind: Kind, title: String, line1: String, line2: String?,
-             hint: String? = null, number: String? = null): Boolean {
+             hint: String? = null, number: String? = null, afterCall: Boolean = false,
+             actionLabel: String = "✏️ أضف اسمه", addName: Boolean = false): Boolean {
         if (!allowed(context) || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         main.post {
             try {
@@ -85,18 +87,19 @@ object CallerOverlay {
                     setOnClickListener { onTap() }
                 }
                 if (number != null) {
-                    row.addView(button("✏️ أضف اسمه") {
+                    row.addView(button(actionLabel) {
                         hide(app)
                         app.packageManager.getLaunchIntentForPackage(app.packageName)?.let {
                             it.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                                 android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                             it.putExtra("open_number", number)
+                            if (addName) it.putExtra("open_action", "add_name")
                             app.startActivity(it)
                         }
                     })
                     row.addView(View(app), LinearLayout.LayoutParams(dp(10), 1))
                 }
-                row.addView(button("✕") { hide(app) })
+                row.addView(button(if (afterCall) "لأ شكرًا" else "✕") { hide(app) })
                 card.addView(row)
 
                 val params = WindowManager.LayoutParams(
@@ -108,12 +111,12 @@ object CallerOverlay {
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT
                 ).apply {
-                    gravity = Gravity.TOP
+                    gravity = if (afterCall) Gravity.CENTER else Gravity.TOP
                     x = 0
                     // Below the system's incoming-call banner (which sits at the top).
                     // The user can drag it; the last place is remembered.
                     val screenH = app.resources.displayMetrics.heightPixels
-                    y = app.getSharedPreferences(ScreeningService.PREFS, Context.MODE_PRIVATE)
+                    y = if (afterCall) 0 else app.getSharedPreferences(ScreeningService.PREFS, Context.MODE_PRIVATE)
                         .getInt("overlay_y", (screenH * 0.45).toInt())
                         .coerceIn(dp(40), screenH - dp(220))
                     horizontalMargin = 0.04f
@@ -122,7 +125,7 @@ object CallerOverlay {
                 // Drag up/down.
                 var startY = 0
                 var touchY = 0f
-                card.setOnTouchListener { _, ev ->
+                if (!afterCall) card.setOnTouchListener { _, ev ->
                     when (ev.action) {
                         android.view.MotionEvent.ACTION_DOWN -> {
                             startY = params.y; touchY = ev.rawY; true
@@ -147,7 +150,7 @@ object CallerOverlay {
                 // Stays after the call so "add the name" can be used; closes by itself later.
                 val shownCard = card
                 main.postDelayed({ if (current === shownCard) hide(app) },
-                    if (number != null) 120_000L else 30_000L)
+                    if (afterCall) 60_000L else if (number != null) 120_000L else 30_000L)
             } catch (e: Exception) {
                 CrLog.add(context, "overlay error ${e.javaClass.simpleName}")
             }

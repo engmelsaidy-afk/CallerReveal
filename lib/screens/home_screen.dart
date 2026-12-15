@@ -12,6 +12,7 @@ import 'caller_id_screen.dart';
 import 'blocks_screen.dart';
 import 'invite_screen.dart';
 import 'number_screen.dart';
+import 'permissions_screen.dart';
 import 'phone_screen.dart';
 import 'pro_screen.dart';
 import 'who_searched_screen.dart';
@@ -48,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     NativeCallerId.sync();
     _refreshCid();
     _openPendingNumber();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onboard());
     if (AuthNotice.fromSignup) {
       AuthNotice.fromSignup = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -77,6 +79,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Opened from "who called you? add the name": show that number, ready to add a name.
   Future<void> _openPendingNumber() async {
     final e164 = await NativeCallerId.takePendingNumber();
+    final action = await NativeCallerId.takePendingAction();
     if (e164 == null || !mounted) return;
     Log.add('opened from add-name notification');
     Map<String, dynamic> result;
@@ -87,13 +90,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     if (!mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => NumberScreen(e164: e164, result: result),
+      builder: (_) => NumberScreen(e164: e164, result: result, addName: action == 'add_name'),
     ));
   }
 
   Future<void> _refreshCid() async {
     final st = await NativeCallerId.status();
     if (mounted) setState(() => _cid = st);
+  }
+
+  // First time after sign-in: the permissions screen (once).
+  Future<void> _onboard() async {
+    final st = await NativeCallerId.status();
+    if (!mounted || st['supported'] != true || st['onboarded'] == true) return;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PermissionsScreen()));
+    _refreshCid();
+  }
+
+  Future<void> _openPermissions() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PermissionsScreen()));
+    _refreshCid();
   }
 
   // "Last call checked: 3:40 PM - name shown" (helps when a call isn't identified).
@@ -115,16 +131,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _ => r.startsWith('network_error') ? 'مفيش إنترنت' : r,
     };
     return '\nآخر مكالمة اتفحصت: $time · $what';
-  }
-
-  Future<void> _enableCid() async {
-    final ok = await NativeCallerId.requestRole();
-    await NativeCallerId.sync();
-    if (ok) await NativeCallerId.requestOverlay();
-    await _refreshCid();
-    _snack(ok
-        ? 'تمام! هيظهر اسم المتصل، والأرقام المحظورة هتترفض لوحدها.'
-        : 'لازم توافق على اختيار CallerReveal علشان الميزة تشتغل.');
   }
 
   Future<void> _watchAd() async {
@@ -361,14 +367,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ? 'شغال ✓ الاسم بيظهر وقت المكالمة، والمحظورين بيترفضوا.${_lastCall()}'
                     : 'فعّلها علشان تعرف مين بيتصل وقت الرنة، وتترفض مكالمات المحظورين.'),
                 trailing: _cid['role'] != true
-                    ? FilledButton(onPressed: _enableCid, child: const Text('فعّل'))
-                    : _cid['overlay'] == false
+                    ? FilledButton(onPressed: _openPermissions, child: const Text('فعّل'))
+                    : (_cid['overlay'] == false || _cid['phoneState'] == false)
                         ? TextButton(
-                            onPressed: () async {
-                              await NativeCallerId.requestOverlay();
-                              _snack('فعّل "الظهور فوق التطبيقات" لـ CallerReveal، وارجع.');
-                            },
-                            child: const Text('النافذة\nالملوّنة', textAlign: TextAlign.center),
+                            onPressed: _openPermissions,
+                            child: const Text('كمّل\nالإعدادات', textAlign: TextAlign.center),
                           )
                         : const Icon(Icons.chevron_left),
                 onTap: _cid['role'] == true

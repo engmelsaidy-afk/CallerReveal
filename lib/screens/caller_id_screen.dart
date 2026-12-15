@@ -138,6 +138,12 @@ class _CallerIdScreenState extends State<CallerIdScreen> with WidgetsBindingObse
                 }),
                 _perm('الظهور فوق التطبيقات', 'علشان النافذة الملوّنة وقت المكالمة', _st['overlay'] == true,
                     () => NativeCallerId.requestOverlay()),
+                _perm('حالة المكالمة', 'علشان نسألك "مين اللي كلمك؟" بعد ما المكالمة تخلص', _st['phoneState'] == true,
+                    () async {
+                  await NativeCallerId.requestPhoneState();
+                  await Future.delayed(const Duration(milliseconds: 500));
+                  _load();
+                }),
                 for (final app in _others)
                   Card(
                     color: theme.colorScheme.errorContainer,

@@ -33,6 +33,11 @@
 //   report_error { message, stack, device } -> automatic error report
 //   family_status / family_join { code } / family_leave / family_remove { member_id }
 //
+//   WhatsApp sign-in (no login needed, except mode "link"):
+//   wa_start { number, mode, nonce }     -> code to send from WhatsApp + the app's WhatsApp number
+//   wa_take  { id, nonce, number }       -> pending / expired / verified (+ one-time password to sign in)
+//   scramble                             -> after signing in, make that one-time password useless
+//
 // Phone numbers never reach the database: this function sends
 // HMAC-SHA256(NUMBER_HASH_KEY, "+E164") instead. The key is an Edge Function secret,
 // kept outside the database.
@@ -239,8 +244,108 @@ async function cidLookup(body: Record<string, unknown>): Promise<Response> {
   });
 }
 
+const randomHex = (n: number) =>
+  Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+// Signed-in user from the Authorization header, or null.
+async function userFrom(req: Request) {
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!token) return null;
+  const { data, error } = await admin.auth.getUser(token);
+  return error ? null : data?.user ?? null;
+}
+
+// ---------- WhatsApp sign-in ("reverse verification") ----------
+async function waStart(req: Request, body: Record<string, unknown>): Promise<Response> {
+  const e164 = toE164(body.number);
+  if (!e164) return json({ error: "invalid_number" }, 400);
+  const mode = String(body.mode ?? "");
+  if (!["signup", "login", "link"].includes(mode)) return json({ error: "bad_request" }, 400);
+  const nonce = String(body.nonce ?? "");
+  if (!/^[0-9a-f]{32,128}$/.test(nonce)) return json({ error: "bad_request" }, 400);
+
+  let linkUser: string | null = null;
+  if (mode === "link") {
+    const user = await userFrom(req);
+    if (!user) return json({ error: "not_signed_in" }, 401);
+    linkUser = user.id;
+  }
+  const { data: existing } = await admin.rpc("api_user_by_phone", { p_phone: e164 });
+  if (mode === "login" && !existing) return json({ error: "no_account" }, 400);
+  if (mode === "link" && existing && existing !== linkUser) return json({ error: "phone_in_use" }, 400);
+
+  const hash = await hashNumber(e164);
+  if (!hash) return json({ error: "server_error" }, 500);
+  const res = await rpc("api_wa_start", {
+    p_phone_hash: hash,
+    p_nonce_hash: await sha256Hex(nonce),
+    p_mode: mode,
+    p_link_user: linkUser,
+  });
+  if (res.status !== 200) return res;
+  const d = await res.json();
+  return json({ ...d, message: `CallerReveal: ${d.code}`, existing: !!existing });
+}
+
+async function waTake(req: Request, body: Record<string, unknown>): Promise<Response> {
+  const e164 = toE164(body.number);
+  const id = String(body.id ?? "");
+  const nonce = String(body.nonce ?? "");
+  if (!e164 || !/^[0-9a-f-]{36}$/.test(id) || !/^[0-9a-f]{32,128}$/.test(nonce)) {
+    return json({ error: "bad_request" }, 400);
+  }
+  const { data: v, error } = await admin.rpc("api_wa_take", { p_id: id, p_nonce_hash: await sha256Hex(nonce) });
+  if (error || !v) return json({ error: "server_error" }, 500);
+  if (v.error) return json(v, 400);
+  if (v.status !== "verified") return json({ status: v.status });
+  if (v.phone_hash !== await hashNumber(e164)) return json({ error: "bad_request" }, 400);
+
+  if (v.mode === "link") {
+    const user = await userFrom(req);
+    if (!user || user.id !== v.link_user) return json({ error: "not_signed_in" }, 401);
+    const { error: e } = await admin.auth.admin.updateUserById(user.id, { phone: e164, phone_confirm: true });
+    if (e) {
+      console.error("wa link", e.message);
+      return json({ error: /already|exists|registered/i.test(e.message) ? "phone_in_use" : "server_error" }, 400);
+    }
+    return json({ status: "verified", linked: true });
+  }
+
+  // Sign up or sign in: find (or create) the account, give the app a one-time password.
+  let { data: uid } = await admin.rpc("api_user_by_phone", { p_phone: e164 });
+  const created = !uid;
+  if (!uid) {
+    const { data: c, error: e } = await admin.auth.admin.createUser({ phone: e164, phone_confirm: true });
+    if (e || !c?.user) {
+      console.error("wa create", e?.message);
+      return json({ error: "server_error" }, 500);
+    }
+    uid = c.user.id;
+  }
+  const password = randomHex(24);
+  const { error: pe } = await admin.auth.admin.updateUserById(uid, { password });
+  if (pe) {
+    console.error("wa password", pe.message);
+    return json({ error: "server_error" }, 500);
+  }
+  return json({ status: "verified", phone: e164, password, created });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+
+  // WhatsApp sign-in works before the user has an account.
+  if (req.headers.get("x-wa-auth") === "1") {
+    let b: Record<string, unknown>;
+    try {
+      b = await req.json();
+    } catch {
+      return json({ error: "bad_request" }, 400);
+    }
+    if (b.action === "wa_start") return waStart(req, b);
+    if (b.action === "wa_take") return waTake(req, b);
+    return json({ error: "bad_request" }, 400);
+  }
 
   // Caller ID service and sign-out cleanup use the device token instead of a login.
   if (req.headers.get("x-device-token-call") === "1") {
@@ -516,6 +621,12 @@ Deno.serve(async (req) => {
         p_hash: targetHash,
         p_country: countryOf(target),
       }));
+
+    case "scramble": {
+      // The one-time password from WhatsApp sign-in has been used: replace it with an unknown one.
+      const { error } = await admin.auth.admin.updateUserById(user.id, { password: randomHex(24) });
+      return error ? json({ error: "server_error" }, 500) : json({ ok: true });
+    }
 
     case "family_status":
       return rpc("api_family_status", { p_user: user.id });

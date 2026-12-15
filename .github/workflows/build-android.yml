@@ -57,6 +57,11 @@ jobs:
               sed -i 's|<application|<queries><package android:name="com.truecaller"/><package android:name="app.source.getcontact"/></queries>\n    <application|' "$M"
             fi
           fi
+          # Knows when a call ends, to ask "who was it? add the name".
+          grep -q 'READ_PHONE_STATE' "$M" || \
+            sed -i 's|<application|<uses-permission android:name="android.permission.READ_PHONE_STATE"/>\n    <application|' "$M"
+          grep -q 'CallStateReceiver' "$M" || \
+            sed -i 's|</application>|        <receiver android:name=".CallStateReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.PHONE_STATE"/></intent-filter></receiver>\n    </application>|' "$M"
           grep -q 'SYSTEM_ALERT_WINDOW' "$M" || \
             sed -i 's|<application|<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n    <application|' "$M"
           # Caller ID + blocking service, and the AdMob app id (Google's test id for now).
@@ -67,7 +72,7 @@ jobs:
           # Release shrinking (R8) removes WorkManager's database class (used by the ads SDK)
           # and the app crashes on start. Keep it.
           cp android_native/proguard-rules.pro android/app/proguard-rules.pro
-          grep -n 'ScreeningService\|POST_NOTIFICATIONS\|APPLICATION_ID' "$M"
+          grep -n 'ScreeningService\|CallStateReceiver\|READ_PHONE_STATE\|POST_NOTIFICATIONS\|APPLICATION_ID' "$M"
 
       - name: Get packages
         run: flutter pub get

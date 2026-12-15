@@ -57,8 +57,15 @@ Deno.serve(async (req) => {
         for (const m of change.value?.messages ?? []) {
           const from = "+" + String(m.from ?? "").replace(/\D/g, "");
           const text = m.type === "text" ? String(m.text?.body ?? "") : "";
+          const fromHash = await hmac(hashKey, from);
+          // "CallerReveal: K7P2Q9" -> sign-in code
+          const code = text.toUpperCase().match(/CALLERREVEAL\W*([A-Z0-9]{6})/)?.[1];
+          if (code) {
+            const { data } = await admin.rpc("api_wa_match", { p_code: code, p_from_hash: fromHash });
+            console.log("wa-webhook: code", data?.matched ? "matched" : "no match");
+          }
           await admin.rpc("api_wa_inbound", {
-            p_hash: await hmac(hashKey, from),
+            p_hash: fromHash,
             p_last3: from.slice(-3),
             p_type: String(m.type ?? ""),
             p_body: text,

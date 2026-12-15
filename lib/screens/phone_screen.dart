@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../config.dart';
 import '../logger.dart';
 import '../phone_utils.dart';
 
@@ -29,7 +32,9 @@ class AuthNotice {
   static bool fromSignup = false;
 }
 
-/// Step 1: enter phone number. Step 2: enter the code sent to it.
+/// Step 1: enter phone number. Step 2: send a short code from WhatsApp to our number
+/// (the server sees the message came from that phone). SMS codes stay only in test
+/// builds, for the test numbers.
 class PhoneScreen extends StatefulWidget {
   const PhoneScreen({super.key, required this.mode});
 
@@ -39,7 +44,7 @@ class PhoneScreen extends StatefulWidget {
   State<PhoneScreen> createState() => _PhoneScreenState();
 }
 
-class _PhoneScreenState extends State<PhoneScreen> {
+class _PhoneScreenState extends State<PhoneScreen> with WidgetsBindingObserver {
   final _phone = TextEditingController();
   final _code = TextEditingController();
   final _codeFocus = FocusNode();
@@ -54,8 +59,139 @@ class _PhoneScreenState extends State<PhoneScreen> {
 
   final _auth = Supabase.instance.client.auth;
 
+  // WhatsApp verification in progress.
+  String? _waId, _waNonce, _waLink, _waMessage;
+  String? _waE164;
+  DateTime? _waUntil;
+  Timer? _poll;
+  bool _taking = false;
+  bool _sms = false; // test builds only: old SMS code
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back from WhatsApp: check right away.
+    if (state == AppLifecycleState.resumed && _waId != null) _take();
+  }
+
+  String _newNonce() {
+    final r = Random.secure();
+    return List.generate(32, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  String get _waMode => switch (widget.mode) {
+        PhoneMode.signup => 'signup',
+        PhoneMode.login => 'login',
+        PhoneMode.linkGoogle => 'link',
+      };
+
+  Future<void> _startWhatsApp() async {
+    final e164 = toE164(_phone.text);
+    if (e164 == null) {
+      setState(() => _error = 'اكتب رقم موبايل صحيح، مثلًا 01001234567');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final nonce = _newNonce();
+      final r = await Api.waStart(e164, _waMode, nonce);
+      final number = '${r['wa_number']}'.replaceAll(RegExp(r'\D'), '');
+      final message = '${r['message']}';
+      setState(() {
+        _waId = '${r['id']}';
+        _waNonce = nonce;
+        _waE164 = e164;
+        _waMessage = message;
+        _waLink = 'https://wa.me/$number?text=${Uri.encodeComponent(message)}';
+        _waUntil = DateTime.now().add(Duration(minutes: (r['minutes'] as num?)?.toInt() ?? 10));
+      });
+      Log.add('wa start (${widget.mode.name})');
+      _poll?.cancel();
+      _poll = Timer.periodic(const Duration(seconds: 3), (_) => _take());
+      await _openWhatsApp();
+    } on ApiError catch (e) {
+      setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openWhatsApp() async {
+    final link = _waLink;
+    if (link == null) return;
+    final ok = await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication)
+        .catchError((_) => false);
+    if (!ok && mounted) {
+      setState(() => _error = 'مقدرناش نفتح واتساب. التسجيل حاليًا بواتساب بس.');
+    }
+  }
+
+  void _stopWhatsApp() {
+    _poll?.cancel();
+    setState(() {
+      _waId = _waNonce = _waLink = _waMessage = _waE164 = null;
+      _waUntil = null;
+      _error = null;
+    });
+  }
+
+  Future<void> _take() async {
+    final id = _waId, nonce = _waNonce, e164 = _waE164;
+    if (id == null || nonce == null || e164 == null || _taking) return;
+    _taking = true;
+    try {
+      final r = await Api.waTake(id, nonce, e164);
+      final status = r['status'];
+      if (status == 'pending') {
+        if (_waUntil != null && DateTime.now().isAfter(_waUntil!)) {
+          _poll?.cancel();
+          if (mounted) setState(() => _error = 'الوقت خلص. ابدأ تاني.');
+        }
+        return;
+      }
+      _poll?.cancel();
+      if (status != 'verified') {
+        if (mounted) setState(() => _error = 'الوقت خلص. ابدأ تاني.');
+        return;
+      }
+      Log.add('wa verified (${widget.mode.name})');
+      if (r['linked'] == true) {
+        await _auth.refreshSession();
+      } else {
+        await _auth.signInWithPassword(phone: '${r['phone']}', password: '${r['password']}');
+        // That password was for this one sign-in only.
+        try {
+          await Api.scramble();
+        } catch (_) {}
+        if (widget.mode == PhoneMode.signup) AuthNotice.fromSignup = true;
+      }
+      if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
+    } on ApiError catch (e) {
+      if (e.code == 'network') return; // try again on the next tick
+      _poll?.cancel();
+      if (mounted) setState(() => _error = e.message);
+    } on AuthException catch (e) {
+      _poll?.cancel();
+      if (mounted) setState(() => _error = _authMessage(e));
+    } catch (_) {
+      // keep polling
+    } finally {
+      _taking = false;
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
     _timer?.cancel();
     _codeFocus.dispose();
     _phone.dispose();
@@ -184,6 +320,100 @@ class _PhoneScreenState extends State<PhoneScreen> {
         PhoneMode.linkGoogle => 'أكّد رقم موبايلك',
       };
 
+  Widget _whatsAppBody(BuildContext context) {
+    final waiting = _waId != null;
+    final linking = widget.mode == PhoneMode.linkGoogle;
+    final errorColor = Theme.of(context).colorScheme.error;
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        const SizedBox(height: 16),
+        Text(
+          waiting
+              ? 'هيتفتح واتساب برسالة جاهزة. دوس "إرسال" من غير ما تغيّر حاجة، وارجع هنا.'
+              : linking
+                  ? 'مرة واحدة بس: أكّد رقمك بواتساب علشان يتربط بحساب جوجل.'
+                  : 'اكتب رقم موبايلك اللي عليه واتساب، وهتأكده برسالة واتساب واحدة. مجاني.',
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 24),
+        if (!waiting)
+          TextField(
+            controller: _phone,
+            keyboardType: TextInputType.phone,
+            textDirection: TextDirection.ltr,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'رقم الموبايل',
+              hintText: '01001234567',
+              border: OutlineInputBorder(),
+              prefixIcon: Icon(Icons.phone),
+            ),
+            onSubmitted: (_) => _startWhatsApp(),
+          )
+        else ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Text('الرسالة:', style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: 4),
+                  SelectableText(ltr(_waMessage ?? ''),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Text('من رقمك ${ltr(displayNumber(_waE164 ?? ''))}',
+                      style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (_error == null)
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                SizedBox(width: 8),
+                Text('مستنيين رسالتك...'),
+              ],
+            ),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 12),
+          Text(_error!, style: TextStyle(color: errorColor)),
+        ],
+        const SizedBox(height: 24),
+        FilledButton.icon(
+          onPressed: _busy ? null : (waiting ? _openWhatsApp : _startWhatsApp),
+          icon: _busy
+              ? const SizedBox(
+                  height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.chat),
+          label: Text(waiting ? 'افتح واتساب تاني' : 'أكّد بواتساب'),
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF25D366)),
+        ),
+        if (waiting)
+          TextButton(onPressed: _busy ? null : _stopWhatsApp, child: const Text('غيّر الرقم / ابدأ تاني')),
+        const SizedBox(height: 24),
+        Text(
+          'التسجيل حاليًا بواتساب بس. الرسالة مجانية ومش هنبعتلك حاجة على واتساب.',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        if (appIsTest)
+          TextButton(
+            onPressed: () => setState(() {
+              _sms = true;
+              _error = null;
+            }),
+            child: const Text('كود SMS (أرقام التجربة بس)'),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final codeStep = _e164 != null;
@@ -197,7 +427,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
         ],
       ),
       body: SafeArea(
-        child: ListView(
+        child: !_sms ? _whatsAppBody(context) : ListView(
           padding: const EdgeInsets.all(24),
           children: [
             const SizedBox(height: 16),

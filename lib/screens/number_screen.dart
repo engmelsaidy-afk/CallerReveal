@@ -24,10 +24,13 @@ const _reasonLabels = {
 /// Result of a number search: shown name, every name people use for it
 /// (vote correct / wrong / most accurate), spam info and actions.
 class NumberScreen extends StatefulWidget {
-  const NumberScreen({super.key, required this.e164, required this.result});
+  const NumberScreen({super.key, required this.e164, required this.result, this.addName = false});
 
   final String e164;
   final Map<String, dynamic> result;
+
+  /// Opened from "who called you? add the name": open the name box right away.
+  final bool addName;
 
   @override
   State<NumberScreen> createState() => _NumberScreenState();
@@ -36,6 +39,16 @@ class NumberScreen extends StatefulWidget {
 class _NumberScreenState extends State<NumberScreen> {
   late Map<String, dynamic> r = Map.of(widget.result);
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.addName) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _suggestName();
+      });
+    }
+  }
 
   void _snack(String text) {
     if (!mounted) return;

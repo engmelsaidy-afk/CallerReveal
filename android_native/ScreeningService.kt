@@ -47,6 +47,48 @@ class ScreeningService : CallScreeningService() {
             return "+$digits"
         }
 
+        // Remember a call whose number has no confirmed name, so when it ends
+        // CallStateReceiver can ask "who was it? add the name".
+        fun rememberForAfterCall(context: Context, number: String, name: String?) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("ac_number", number)
+                .putString("ac_name", name ?: "")
+                .putLong("ac_time", System.currentTimeMillis())
+                .apply()
+        }
+
+        // "Who called you from •••951? Add the name" - opens the number in the app.
+        fun askForName(context: Context, number: String) {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel("ask_name") == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel("ask_name", "اقتراح إضافة اسم", NotificationManager.IMPORTANCE_DEFAULT))
+            }
+            val intent = (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("open_number", number)
+                putExtra("open_action", "add_name")
+            }
+            val pi = PendingIntent.getActivity(context, number.hashCode(), intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            @Suppress("DEPRECATION")
+            val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(context, "ask_name")
+                    else Notification.Builder(context)
+            b.setSmallIcon(context.applicationInfo.icon)
+                .setContentTitle("مين اللي كلمك من ${CrLog.mask(number)}؟")
+                .setContentText("أضف اسمه وساعد غيرك 🙌 وتكسب نقاط لما يتأكد")
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+            try {
+                nm.notify(("ask" + number).hashCode(), b.build())
+            } catch (e: SecurityException) {
+            }
+        }
+
+        fun phoneStateAllowed(context: Context): Boolean =
+            context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+
         // 0122 252 8951
         fun display(e164: String): String {
             if (e164.startsWith("+20") && e164.length == 13) {
@@ -212,7 +254,8 @@ class ScreeningService : CallScreeningService() {
             // Without the card permission, a notification asks instead.
             val how = showOrNotify("unknown", CallerOverlay.Kind.UNCONFIRMED, "رقم مش معروف لسه",
                 display(number), null, "تعرفه؟ أضف اسمه وساعد غيرك", number)
-            if (how.contains("notification")) askForName(number)
+            if (phoneStateAllowed(this)) rememberForAfterCall(this, number, null)
+            else if (how.contains("notification")) askForName(this, number)
             return how
         }
 
@@ -229,36 +272,11 @@ class ScreeningService : CallScreeningService() {
         }
         val line1 = display(number) + if (name != null && !confirmed) " · غير مؤكد" else ""
         val line2 = if (score >= 25) "$reports بلاغ" + (reason?.let { " · $it" } ?: "") else null
+        if (!confirmed && score < 25 && phoneStateAllowed(this)) rememberForAfterCall(this, number, name)
         return showOrNotify("known", kind, title, line1, line2, null,
             if (confirmed) null else number)
     }
 
-    // "Who called you from •••951? Add the name" - opens the number in the app.
-    private fun askForName(number: String) {
-        val nm = getSystemService(NotificationManager::class.java) ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel("ask_name") == null) {
-            nm.createNotificationChannel(
-                NotificationChannel("ask_name", "اقتراح إضافة اسم", NotificationManager.IMPORTANCE_DEFAULT))
-        }
-        val intent = (packageManager.getLaunchIntentForPackage(packageName) ?: return).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("open_number", number)
-        }
-        val pi = PendingIntent.getActivity(this, number.hashCode(), intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        @Suppress("DEPRECATION")
-        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, "ask_name")
-                else Notification.Builder(this)
-        b.setSmallIcon(applicationInfo.icon)
-            .setContentTitle("مين اللي كلمك من ${CrLog.mask(number)}؟")
-            .setContentText("أضف اسمه وساعد غيرك 🙌 وتكسب نقاط لما يتأكد")
-            .setAutoCancel(true)
-            .setContentIntent(pi)
-        try {
-            nm.notify(("ask" + number).hashCode(), b.build())
-        } catch (e: SecurityException) {
-        }
-    }
 
     private fun notifyBlocked(number: String) {
         post(CHANNEL_BLOCKED, number.hashCode(), "🚫 اتحظرت مكالمة", display(number), high = false)
