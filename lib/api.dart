@@ -103,7 +103,8 @@ class Api {
       if (details is Map && details['error'] is String) {
         throw ApiError(details['error'] as String, Map<String, dynamic>.from(details));
       }
-      throw ApiError(e.status == 401 ? 'not_signed_in' : 'server_error');
+      // status 0 = the request never got an answer (no network, or the app was in the background).
+      throw ApiError(e.status == 401 ? 'not_signed_in' : e.status == 0 ? 'network' : 'server_error');
     } on ApiError {
       rethrow;
     } catch (e) {

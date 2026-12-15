@@ -171,7 +171,8 @@ class _PhoneScreenState extends State<PhoneScreen> with WidgetsBindingObserver {
       }
       if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
     } on ApiError catch (e) {
-      if (e.code == 'network') return; // try again on the next tick
+      // Network blips (e.g. while WhatsApp was in front) or a busy server: just try again.
+      if (e.code == 'network' || e.code == 'server_error') return;
       _poll?.cancel();
       if (mounted) setState(() => _error = e.message);
     } on AuthException catch (e) {
