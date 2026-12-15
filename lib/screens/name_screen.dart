@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import 'invite_screen.dart';
 
 /// First-time setup: the user picks the name shown when they call others.
 class NameScreen extends StatefulWidget {
@@ -33,6 +34,8 @@ class _NameScreenState extends State<NameScreen> {
     });
     try {
       await Api.setProfile(_name.text, refCode: widget.current == null ? _code.text : null);
+      // New account: the home screen offers "invite your friends" once.
+      if (widget.current == null) InviteScreen.offerAfterSignup = true;
       widget.onDone();
     } on ApiError catch (e) {
       if (mounted) setState(() => _error = e.message);

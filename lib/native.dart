@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 
@@ -83,6 +84,19 @@ class NativeCallerId {
   static Future<void> requestPhoneState() => _call('requestPhoneState');
 
   static Future<void> setOnboarded() => _call('setOnboarded');
+
+  /// Package of the phone (dialer) app.
+  static Future<String?> defaultDialer() => _call<String>('defaultDialer');
+
+  /// Android's "Display over other apps" page.
+  static Future<void> openOverlayList(String package) => _call('openOverlayList', {'package': package});
+
+  static Future<bool> getFlag(String key) async => await _call<bool>('getFlag', {'key': key}) ?? false;
+  static Future<void> setFlag(String key, bool on) => _call('setFlag', {'key': key, 'on': on});
+
+  /// Opens WhatsApp's share screen with the invite image and text.
+  static Future<bool> shareWhatsApp(String text, Uint8List? image) async =>
+      await _call<bool>('shareWhatsApp', {'text': text, 'image': image}) ?? false;
 
   /// Makes sure this phone has its own token and the latest block list.
   /// Safe to call often; errors are ignored (the app keeps working without it).

@@ -3,15 +3,23 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../native.dart';
 import '../phone_utils.dart';
 
 /// Shows my invite code, how many friends joined, and shares the invite on WhatsApp.
 /// Rewards and the download link come from the server (app_settings / reward_rules),
 /// so they can change without updating the app.
 class InviteScreen extends StatefulWidget {
-  const InviteScreen({super.key, required this.referral, this.canEnterCode = false});
+  const InviteScreen(
+      {super.key, required this.referral, this.canEnterCode = false, this.firstTime = false});
+
+  /// Set after a new sign-up: the home screen opens this screen once.
+  static bool offerAfterSignup = false;
 
   final Map<String, dynamic> referral;
+
+  /// Opened right after sign-up: short intro and a "later" button.
+  final bool firstTime;
 
   /// True for a few days after sign-up if no friend's code was entered yet.
   final bool canEnterCode;
@@ -61,6 +69,12 @@ class _InviteScreenState extends State<InviteScreen> {
       'ولما تسجّل اكتب كود الدعوة بتاعي: $_code';
 
   Future<void> _shareWhatsApp(BuildContext context) async {
+    // Image + text to WhatsApp's share screen ("My status", groups, chats).
+    try {
+      final img = await rootBundle.load('assets/branding/invite.jpg');
+      if (await NativeCallerId.shareWhatsApp(_message, img.buffer.asUint8List())) return;
+    } catch (_) {}
+    if (!context.mounted) return;
     final uri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(_message)}');
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!ok && context.mounted) {
@@ -90,6 +104,42 @@ class _InviteScreenState extends State<InviteScreen> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          if (widget.firstTime) ...[
+            Text('ادعي أصحابك واكسب نقاط 🎁',
+                textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
+            const SizedBox(height: 8),
+            Text(
+              rewards.isEmpty
+                  ? 'كل ما أصحابك يستخدموا CallerReveal، الأسامي بتبقى أدق ليك وليهم.'
+                  : 'كل ما أصحابك يستخدموا CallerReveal، الأسامي بتبقى أدق، وإنت تكسب: '
+                      '${rewards.map(_rewardText).join('، و')}.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            Card(
+              color: theme.colorScheme.secondaryContainer,
+              child: const ListTile(
+                leading: Icon(Icons.tips_and_updates),
+                title: Text('توصل لكل أصحابك مرة واحدة'),
+                subtitle: Text('لما واتساب يفتح، اختار "حالتي" (My status) في أول القايمة، '
+                    'أو ابعتها لجروب العيلة والشغل.'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _code.isEmpty ? null : () => _shareWhatsApp(context),
+              icon: const Icon(Icons.chat),
+              label: const Text('شارك على واتساب'),
+              style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF25D366),
+                  minimumSize: const Size.fromHeight(52)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('بعدين'),
+            ),
+            const Divider(height: 32),
+          ],
           Row(
             children: [
               Expanded(child: _stat(context, '$joined', 'صديق اشترك')),

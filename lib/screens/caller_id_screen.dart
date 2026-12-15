@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../logger.dart';
 import '../native.dart';
+import 'other_apps_steps.dart';
 
-/// Caller ID settings: permissions, test the colored card, last calls checked,
-/// block hidden numbers, other caller ID apps, turn it off.
+/// Caller ID settings: permissions, other caller ID apps, test the colored card,
+/// block hidden numbers, turn it off. (Calls checked are only in the problem-report log.)
 class CallerIdScreen extends StatefulWidget {
   const CallerIdScreen({super.key});
 
@@ -15,8 +15,6 @@ class CallerIdScreen extends StatefulWidget {
 class _CallerIdScreenState extends State<CallerIdScreen> with WidgetsBindingObserver {
   Map<String, dynamic> _st = const {};
   bool _blockHidden = false;
-  List<Map<String, String>> _others = const [];
-  List<String> _calls = const [];
 
   @override
   void initState() {
@@ -39,47 +37,15 @@ class _CallerIdScreenState extends State<CallerIdScreen> with WidgetsBindingObse
   Future<void> _load() async {
     final st = await NativeCallerId.status();
     final bh = await NativeCallerId.blockHidden();
-    final others = await NativeCallerId.otherCallerApps();
-    final log = await Log.read();
-    final calls = log
-        .split('\n')
-        .where((l) => l.contains('📞'))
-        .toList()
-        .reversed
-        .take(10)
-        .toList();
     if (!mounted) return;
     setState(() {
       _st = st;
       _blockHidden = bh;
-      _others = others;
-      _calls = calls;
     });
   }
 
   void _snack(String t) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
-
-  // "14/12 22:54:02  📞 •••951 → no_data (812ms unknown overlay unconfirmed)" -> readable
-  ({String time, String number, String result, IconData icon, Color color}) _parse(String line) {
-    final m = RegExp(r'^(\S+ \S+)\s+📞 (\S*) → (\S+)').firstMatch(line);
-    final time = m?.group(1)?.substring(6, 11) ?? '';
-    final day = m?.group(1)?.substring(0, 5) ?? '';
-    final number = m?.group(2) ?? '';
-    final r = m?.group(3) ?? '';
-    return switch (r) {
-      'shown' => (time: '$day $time', number: number, result: 'ظهر الاسم', icon: Icons.check_circle, color: Colors.green),
-      'no_data' => (time: '$day $time', number: number, result: 'رقم مش معروف لسه', icon: Icons.help_outline, color: Colors.blueGrey),
-      'blocked' => (time: '$day $time', number: number, result: 'اتحظرت', icon: Icons.block, color: Colors.red),
-      'hidden_number' => (time: '$day $time', number: 'مخفي', result: 'رقم مخفي', icon: Icons.phone_disabled, color: Colors.blueGrey),
-      'hidden_blocked' => (time: '$day $time', number: 'مخفي', result: 'رقم مخفي اتحظر', icon: Icons.block, color: Colors.red),
-      'not_configured' => (time: '$day $time', number: number, result: 'محتاج تفتح التطبيق مرة', icon: Icons.warning_amber, color: Colors.orange),
-      'server_error' => (time: '$day $time', number: number, result: 'السيرفر ما ردش', icon: Icons.cloud_off, color: Colors.orange),
-      _ => r.startsWith('network_error')
-          ? (time: '$day $time', number: number, result: 'مفيش إنترنت', icon: Icons.wifi_off, color: Colors.orange)
-          : (time: '$day $time', number: number, result: r, icon: Icons.info_outline, color: Colors.blueGrey),
-    };
-  }
 
   Widget _perm(String title, String sub, bool? ok, VoidCallback fix) => Card(
         child: ListTile(
@@ -144,19 +110,10 @@ class _CallerIdScreenState extends State<CallerIdScreen> with WidgetsBindingObse
                   await Future.delayed(const Duration(milliseconds: 500));
                   _load();
                 }),
-                for (final app in _others)
-                  Card(
-                    color: theme.colorScheme.errorContainer,
-                    child: ListTile(
-                      leading: const Icon(Icons.warning_amber),
-                      title: Text('عندك ${app['name']}'),
-                      subtitle: Text('نافذته ممكن تغطي على نافذة CallerReveal. اقفل عرض المتصل فيه أو امسحه.'),
-                      trailing: TextButton(
-                        onPressed: () => NativeCallerId.openAppSettings(app['package']!),
-                        child: const Text('افتح'),
-                      ),
-                    ),
-                  ),
+                const SizedBox(height: 8),
+                Text('التطبيقات التانية', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                const OtherAppsSteps(),
                 const SizedBox(height: 16),
                 OutlinedButton.icon(
                   onPressed: _test,
@@ -176,32 +133,6 @@ class _CallerIdScreenState extends State<CallerIdScreen> with WidgetsBindingObse
                     },
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text('آخر المكالمات اللي اتفحصت', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 8),
-                if (_calls.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text('لسه مفيش مكالمات اتفحصت. الأرقام المتسجلة عندك مش بتتفحص.'),
-                  )
-                else
-                  Card(
-                    child: Column(
-                      children: [
-                        for (final line in _calls)
-                          Builder(builder: (_) {
-                            final c = _parse(line);
-                            return ListTile(
-                              dense: true,
-                              leading: Icon(c.icon, color: c.color),
-                              title: Text(c.result),
-                              subtitle: Text(c.number, textDirection: TextDirection.ltr, textAlign: TextAlign.right),
-                              trailing: Text(c.time, textDirection: TextDirection.ltr),
-                            );
-                          }),
-                      ],
-                    ),
-                  ),
                 const SizedBox(height: 24),
                 TextButton.icon(
                   onPressed: () => NativeCallerId.openDefaultApps(),

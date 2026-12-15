@@ -100,37 +100,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   // First time after sign-in: the permissions screen (once).
+  // Then, after a new sign-up: "invite your friends" (once).
   Future<void> _onboard() async {
     final st = await NativeCallerId.status();
-    if (!mounted || st['supported'] != true || st['onboarded'] == true) return;
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PermissionsScreen()));
-    _refreshCid();
+    if (!mounted) return;
+    if (st['supported'] == true && st['onboarded'] != true) {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PermissionsScreen()));
+      _refreshCid();
+    }
+    if (!mounted || !InviteScreen.offerAfterSignup || widget.me['referral'] is! Map) return;
+    InviteScreen.offerAfterSignup = false;
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => InviteScreen(
+        referral: Map<String, dynamic>.from(widget.me['referral'] as Map),
+        canEnterCode: false,
+        firstTime: true,
+      ),
+    ));
   }
 
   Future<void> _openPermissions() async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PermissionsScreen()));
     _refreshCid();
-  }
-
-  // "Last call checked: 3:40 PM - name shown" (helps when a call isn't identified).
-  String _lastCall() {
-    final t = (_cid['lastTime'] as num?)?.toInt() ?? 0;
-    if (t == 0) return '\nلسه مفيش مكالمة اتفحصت.';
-    final d = DateTime.fromMillisecondsSinceEpoch(t);
-    final hh = d.hour % 12 == 0 ? 12 : d.hour % 12;
-    final time = '${d.day}/${d.month} $hh:${d.minute.toString().padLeft(2, '0')} ${d.hour < 12 ? 'ص' : 'م'}';
-    final r = (_cid['lastResult'] as String?) ?? '';
-    final what = switch (r) {
-      'shown' => 'ظهر الاسم',
-      'no_data' => 'مفيش بيانات للرقم',
-      'blocked' => 'اتحظرت',
-      'hidden_number' => 'رقم مخفي',
-      'not_configured' => 'محتاج تفتح التطبيق مرة',
-      'server_error' => 'السيرفر ما ردش',
-      'started' => 'ما كملش',
-      _ => r.startsWith('network_error') ? 'مفيش إنترنت' : r,
-    };
-    return '\nآخر مكالمة اتفحصت: $time · $what';
   }
 
   Future<void> _watchAd() async {
@@ -364,7 +355,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 leading: const Icon(Icons.phone_in_talk),
                 title: const Text('تمييز المتصل وحظر المكالمات'),
                 subtitle: Text(_cid['role'] == true
-                    ? 'شغال ✓ الاسم بيظهر وقت المكالمة، والمحظورين بيترفضوا.${_lastCall()}'
+                    ? 'شغال ✓ الاسم بيظهر وقت المكالمة، والمحظورين بيترفضوا.'
                     : 'فعّلها علشان تعرف مين بيتصل وقت الرنة، وتترفض مكالمات المحظورين.'),
                 trailing: _cid['role'] != true
                     ? FilledButton(onPressed: _openPermissions, child: const Text('فعّل'))

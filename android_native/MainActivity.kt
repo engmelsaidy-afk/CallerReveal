@@ -150,6 +150,30 @@ class MainActivity : FlutterActivity() {
                         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
                         result.success(null)
                     }
+                    // Which app is the phone (dialer) app. If it's Truecaller, its call screen covers ours.
+                    "defaultDialer" -> {
+                        val tm = getSystemService(android.telecom.TelecomManager::class.java)
+                        result.success(tm?.defaultDialerPackage)
+                    }
+                    // "Display over other apps" list, to turn it off for Truecaller / Getcontact.
+                    "openOverlayList" -> {
+                        try {
+                            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + (call.argument<String>("package") ?: packageName))))
+                        } catch (e: Exception) {
+                            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                        }
+                        result.success(null)
+                    }
+                    "getFlag" -> result.success(prefs.getBoolean("flag_" + call.argument<String>("key"), false))
+                    "setFlag" -> {
+                        prefs.edit().putBoolean("flag_" + call.argument<String>("key"),
+                            call.argument<Boolean>("on") == true).apply()
+                        result.success(null)
+                    }
+                    // Invite: image + text to WhatsApp (its picker offers "My status", groups, chats).
+                    "shareWhatsApp" -> result.success(shareWhatsApp(
+                        call.argument<String>("text") ?: "", call.argument<ByteArray>("image")))
                     "openDefaultApps" -> {
                         startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
                         result.success(null)
@@ -169,6 +193,35 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun installed(pkg: String) = try {
+        packageManager.getPackageInfo(pkg, 0); true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun shareWhatsApp(text: String, image: ByteArray?): Boolean {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            putExtra(Intent.EXTRA_TEXT, text)
+            if (image != null) {
+                val dir = java.io.File(cacheDir, "share").apply { mkdirs() }
+                java.io.File(dir, "invite.jpg").writeBytes(image)
+                putExtra(Intent.EXTRA_STREAM, Uri.parse("content://$packageName.crshare/invite.jpg"))
+                type = "image/jpeg"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } else {
+                type = "text/plain"
+            }
+        }
+        val wa = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { installed(it) }
+        return try {
+            if (wa != null) startActivity(send.setPackage(wa))
+            else startActivity(Intent.createChooser(send, "ابعت الدعوة"))
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun roleHeld(): Boolean {

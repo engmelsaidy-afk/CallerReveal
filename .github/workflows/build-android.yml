@@ -62,6 +62,11 @@ jobs:
             sed -i 's|<application|<uses-permission android:name="android.permission.READ_PHONE_STATE"/>\n    <application|' "$M"
           grep -q 'CallStateReceiver' "$M" || \
             sed -i 's|</application>|        <receiver android:name=".CallStateReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.PHONE_STATE"/></intent-filter></receiver>\n    </application>|' "$M"
+          # Share the invite image with WhatsApp.
+          grep -q 'ShareProvider' "$M" || \
+            sed -i 's|</application>|        <provider android:name=".ShareProvider" android:authorities="${applicationId}.crshare" android:exported="false" android:grantUriPermissions="true"/>\n    </application>|' "$M"
+          # See WhatsApp (to share the invite to it).
+          grep -q 'com.whatsapp' "$M" || sed -i 's|<queries>|<queries><package android:name="com.whatsapp"/><package android:name="com.whatsapp.w4b"/>|' "$M"
           grep -q 'SYSTEM_ALERT_WINDOW' "$M" || \
             sed -i 's|<application|<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n    <application|' "$M"
           # Caller ID + blocking service, and the AdMob app id (Google's test id for now).

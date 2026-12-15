@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../native.dart';
+import 'other_apps_steps.dart';
 
 /// Shown once after sign-in: turns on everything caller ID needs, one tap each.
 class PermissionsScreen extends StatefulWidget {
@@ -94,6 +95,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                 'مش بنقرا سجل مكالماتك', phone, NativeCallerId.requestPhoneState),
             _step(4, 'الإشعارات', 'للمكالمات المحظورة، ولو النافذة مش مسموحة', notif,
                 NativeCallerId.requestRole),
+            const OtherAppsSteps(firstNumber: 5),
             const SizedBox(height: 24),
             FilledButton(
               onPressed: _done,
