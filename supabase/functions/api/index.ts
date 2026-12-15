@@ -36,7 +36,6 @@
 //   WhatsApp sign-in (no login needed, except mode "link"):
 //   wa_start { number, mode, nonce }     -> code to send from WhatsApp + the app's WhatsApp number
 //   wa_take  { id, nonce, number }       -> pending / expired / verified (+ one-time password to sign in)
-//   scramble                             -> after signing in, make that one-time password useless
 //
 // Phone numbers never reach the database: this function sends
 // HMAC-SHA256(NUMBER_HASH_KEY, "+E164") instead. The key is an Edge Function secret,
@@ -622,11 +621,11 @@ Deno.serve(async (req) => {
         p_country: countryOf(target),
       }));
 
-    case "scramble": {
-      // The one-time password from WhatsApp sign-in has been used: replace it with an unknown one.
-      const { error } = await admin.auth.admin.updateUserById(user.id, { password: randomHex(24) });
-      return error ? json({ error: "server_error" }, 500) : json({ ok: true });
-    }
+    case "scramble":
+      // Old builds call this after WhatsApp sign-in. Changing the password signs the
+      // user out (Supabase ends all sessions), so it does nothing now. The one-time
+      // password is 48 random hex characters, replaced at every WhatsApp sign-in.
+      return json({ ok: true });
 
     case "family_status":
       return rpc("api_family_status", { p_user: user.id });

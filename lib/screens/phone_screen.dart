@@ -167,10 +167,6 @@ class _PhoneScreenState extends State<PhoneScreen> with WidgetsBindingObserver {
         await _auth.refreshSession();
       } else {
         await _auth.signInWithPassword(phone: '${r['phone']}', password: '${r['password']}');
-        // That password was for this one sign-in only.
-        try {
-          await Api.scramble();
-        } catch (_) {}
         if (widget.mode == PhoneMode.signup) AuthNotice.fromSignup = true;
       }
       if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);

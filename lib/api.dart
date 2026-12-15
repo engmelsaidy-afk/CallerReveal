@@ -119,7 +119,6 @@ class Api {
   static Future<Map<String, dynamic>> waTake(String id, String nonce, String e164) => _call(
       {'action': 'wa_take', 'id': id, 'nonce': nonce, 'number': e164},
       headers: {'x-wa-auth': '1'});
-  static Future<Map<String, dynamic>> scramble() => _call({'action': 'scramble'});
 
   static Future<Map<String, dynamic>> me() => _call({'action': 'me'});
 
