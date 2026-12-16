@@ -81,9 +81,14 @@ void main() {
     final name = find.text('اسمك إيه؟');
     final perms = find.text('جهّز تمييز المتصل');
     final home = find.text('ابحث عن أي رقم');
-    for (var i = 0; i < 4; i++) {
+    final firstTime = find.byWidgetPredicate(
+        (w) => w is Text && {'اسمك إيه؟', 'جهّز تمييز المتصل', 'بعدين'}.contains(w.data));
+    for (var i = 0; i < 6; i++) {
       await wait(find.byWidgetPredicate((w) =>
           w is Text && {'اسمك إيه؟', 'جهّز تمييز المتصل', 'ابحث عن أي رقم', 'بعدين'}.contains(w.data)), seconds: 60);
+      // The home screen opens the permissions screen (and after a new sign-up, the
+      // invite screen) a moment later: give them time to come up.
+      if (home.evaluate().isNotEmpty && !await wait(firstTime, seconds: 8, must: false)) break;
       if (name.evaluate().isNotEmpty) {
         await shot('04_name');
         await t.enterText(find.byType(TextField).first, 'اختبار آلي');
