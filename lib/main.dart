@@ -36,8 +36,6 @@ Future<void> main() async {
   });
   await AppTheme.load();
   runApp(const CallerRevealApp());
-  // The server can switch the look (app_theme: dark | light | system).
-  Api.appInfo().then((i) => AppTheme.setServer(i['app_theme'])).catchError((_) {});
 }
 
 class CallerRevealApp extends StatelessWidget {
@@ -133,7 +131,6 @@ class _AuthGateState extends State<AuthGate> {
           );
         }
         final me = snap.data!;
-        AppTheme.setServer(me['app_theme']);
         AppInfo.update(me);
         if (me['display_name'] == null) {
           AuthNotice.fromSignup = false;

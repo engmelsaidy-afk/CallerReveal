@@ -212,10 +212,9 @@ class _AccountScreenState extends State<AccountScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               for (final (value, label) in const [
-                ('server', 'تلقائي (حسب إعداد التطبيق)'),
+                ('system', 'زي إعداد الموبايل'),
                 ('dark', 'داكن'),
                 ('light', 'فاتح'),
-                ('system', 'زي إعداد الموبايل'),
               ])
                 ListTile(
                   title: Text(label),
@@ -231,10 +230,9 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   static const _themeNames = {
-    'server': 'تلقائي',
+    'system': 'زي إعداد الموبايل',
     'dark': 'داكن',
     'light': 'فاتح',
-    'system': 'زي الموبايل',
   };
 
   Widget _section(String title, List<Widget> rows) {

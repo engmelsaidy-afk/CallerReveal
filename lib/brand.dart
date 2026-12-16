@@ -180,48 +180,34 @@ class Brand {
   }
 }
 
-/// Dark or light: the user's choice on this phone, else the server's `app_theme` setting
-/// (dark | light | system), remembered for the next start.
+/// Dark or light: follows the phone's setting unless the user picks one in the app
+/// (Account > Look). Saved on this phone.
 class AppTheme {
   AppTheme._();
 
-  /// 'server' (follow the setting), 'dark', 'light' or 'system'.
-  static final choice = ValueNotifier<String>('server');
-  static final _server = ValueNotifier<String>('dark');
-  static final mode = ValueNotifier<ThemeMode>(ThemeMode.dark);
+  /// 'system' (the phone's setting, the default), 'dark' or 'light'.
+  static final choice = ValueNotifier<String>('system');
+  static final mode = ValueNotifier<ThemeMode>(ThemeMode.system);
 
   static ThemeMode _toMode(String v) => switch (v) {
+        'dark' => ThemeMode.dark,
         'light' => ThemeMode.light,
-        'system' => ThemeMode.system,
-        _ => ThemeMode.dark,
+        _ => ThemeMode.system,
       };
-
-  static void _apply() {
-    mode.value = _toMode(choice.value == 'server' ? _server.value : choice.value);
-  }
 
   static Future<void> load() async {
     try {
-      choice.value = await NativeCallerId.getText('theme') ?? 'server';
-      _server.value = await NativeCallerId.getText('theme_server') ?? 'dark';
+      final saved = await NativeCallerId.getText('theme');
+      choice.value = saved == 'dark' || saved == 'light' ? saved! : 'system';
     } catch (e) {
       debugPrint('theme load $e');
     }
-    _apply();
-  }
-
-  /// Called with the server's `app_theme` (from `me` or `app_info`).
-  static void setServer(Object? value) {
-    final v = '$value';
-    if (!{'dark', 'light', 'system'}.contains(v) || v == _server.value) return;
-    _server.value = v;
-    NativeCallerId.setText('theme_server', v);
-    _apply();
+    mode.value = _toMode(choice.value);
   }
 
   static Future<void> choose(String v) async {
     choice.value = v;
+    mode.value = _toMode(v);
     await NativeCallerId.setText('theme', v);
-    _apply();
   }
 }
