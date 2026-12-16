@@ -14,7 +14,7 @@ echo "===== 1. App walk-through ====="
 flutter drive --driver=test_driver/integration_test.dart --target=integration_test/app_test.dart \
   -d emulator-5554 --dart-define=APP_TEST=true --dart-define=APP_VERSION="$(tr -d ' \n' < VERSION)" \
   --dart-define=APP_BUILD=full-test 2>&1 | tee drive.log
-grep -q "All tests passed" drive.log || { echo "WALK-THROUGH FAILED"; FAIL=1; }
+if grep -q "Some tests failed" drive.log || ! grep -q "WALKTHROUGH DONE" drive.log; then echo "WALK-THROUGH FAILED"; FAIL=1; fi
 cp screenshots/*.png shots/ 2>/dev/null || true
 
 echo "===== 2. Caller ID with fake calls ====="

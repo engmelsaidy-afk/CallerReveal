@@ -15,17 +15,22 @@ import 'screens/name_screen.dart';
 import 'screens/phone_screen.dart';
 import 'screens/welcome_screen.dart';
 
-Future<void> main() async {
+Future<void> main() => startApp();
+
+/// [catchErrors] is false in the emulator test, which reports errors itself.
+Future<void> startApp({bool catchErrors = true}) async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Unexpected errors go to the diagnostic log and are reported to the server.
-  FlutterError.onError = (details) {
-    FlutterError.presentError(details);
-    Log.error(details.exception, details.stack);
-  };
-  PlatformDispatcher.instance.onError = (error, stack) {
-    Log.error(error, stack);
-    return true;
-  };
+  if (catchErrors) {
+    // Unexpected errors go to the diagnostic log and are reported to the server.
+    FlutterError.onError = (details) {
+      FlutterError.presentError(details);
+      Log.error(details.exception, details.stack);
+    };
+    PlatformDispatcher.instance.onError = (error, stack) {
+      Log.error(error, stack);
+      return true;
+    };
+  }
   Log.add('app start $appBuildInfo');
   if (supabaseUrl.isNotEmpty && supabaseKey.isNotEmpty) {
     await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);

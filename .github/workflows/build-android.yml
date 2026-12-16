@@ -168,6 +168,18 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: bash .github/scripts/full_test.sh
 
+      # Also kept on the branch test-results (easier to open than a zip).
+      - name: Save screenshots on the test-results branch
+        if: always()
+        run: |
+          mkdir -p /tmp/results && cp -r shots drive.log calls.log /tmp/results/ 2>/dev/null || true
+          cd /tmp/results
+          git init -q && git checkout -q -b test-results
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          echo "Run ${{ github.run_id }} from ${{ github.sha }}" > README.md
+          git add -A && git commit -q -m "Full test ${{ github.run_id }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" test-results
+
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v5

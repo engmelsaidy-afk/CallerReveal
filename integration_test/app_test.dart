@@ -61,7 +61,7 @@ void main() {
     }
 
     await AppTheme.choose('light');
-    app.main();
+    app.startApp(catchErrors: false);
     await wait(find.text('تسجيل جديد'), seconds: 60);
     await shot('01_welcome_light');
 
