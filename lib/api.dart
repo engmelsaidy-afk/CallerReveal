@@ -133,6 +133,12 @@ class Api {
   static Future<Map<String, dynamic>> offlineList() => _call({'action': 'offline_list'});
   static Future<Map<String, dynamic>> appInfo() => _call({'action': 'app_info'}, headers: {'x-wa-auth': '1'});
 
+  /// Full emulator test only: fake numbers +2019000000xx (allowed for the test account only).
+  static Future<Map<String, dynamic>> testTools(String action) async {
+    final res = await Supabase.instance.client.functions.invoke('test-tools', body: {'action': action});
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
   static Future<Map<String, dynamic>> me() => _call({'action': 'me'});
 
   /// [refCode] is the friend's invite code, only used on first sign-up.

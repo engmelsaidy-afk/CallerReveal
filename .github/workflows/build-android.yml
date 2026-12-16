@@ -7,6 +7,11 @@ on:
   push:
     branches: [main, next] # 'next' builds for review only, no release
   workflow_dispatch: # lets you run it by hand from the Actions tab
+    inputs:
+      full_test:
+        description: "Full emulator test (screenshots, walk-through, fake calls, other Android versions)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write # needed to publish the APK as a GitHub Release
@@ -20,141 +25,10 @@ jobs:
       - name: Get the code
         uses: actions/checkout@v5
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v5
+      - name: Prepare the project
+        uses: ./.github/actions/prepare
         with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      # First run only: create the Flutter project files if they are missing.
-      # It never overwrites files you already have (lib/, pubspec.yaml).
-      - name: Create project files if missing
-        run: |
-          if [ ! -d android ]; then
-            flutter create --org com.callerid --project-name callerid --platforms android .
-          fi
-
-      # Release builds need the internet permission; also set the app's name.
-      - name: Android settings
-        run: |
-          M=android/app/src/main/AndroidManifest.xml
-          grep -q 'android.permission.INTERNET' "$M" || \
-            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$M"
-          sed -i 's|android:label="[^"]*"|android:label="CallerReveal"|' "$M"
-          grep -q 'POST_NOTIFICATIONS' "$M" || \
-            sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' "$M"
-          # Lets the app see whether Truecaller / Getcontact are installed (to suggest turning off their popup).
-          if ! grep -q 'com.truecaller' "$M"; then
-            if grep -q '<queries>' "$M"; then
-              sed -i 's|<queries>|<queries><package android:name="com.truecaller"/><package android:name="app.source.getcontact"/>|' "$M"
-            else
-              sed -i 's|<application|<queries><package android:name="com.truecaller"/><package android:name="app.source.getcontact"/></queries>\n    <application|' "$M"
-            fi
-          fi
-          # Knows when a call ends, to ask "who was it? add the name".
-          grep -q 'READ_PHONE_STATE' "$M" || \
-            sed -i 's|<application|<uses-permission android:name="android.permission.READ_PHONE_STATE"/>\n    <application|' "$M"
-          grep -q 'CallStateReceiver' "$M" || \
-            sed -i 's|</application>|        <receiver android:name=".CallStateReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.PHONE_STATE"/></intent-filter></receiver>\n    </application>|' "$M"
-          # Share the invite image with WhatsApp.
-          grep -q 'ShareProvider' "$M" || \
-            sed -i 's|</application>|        <provider android:name=".ShareProvider" android:authorities="${applicationId}.crshare" android:exported="false" android:grantUriPermissions="true"/>\n    </application>|' "$M"
-          # See WhatsApp (to share the invite to it).
-          grep -q 'com.whatsapp' "$M" || sed -i 's|<queries>|<queries><package android:name="com.whatsapp"/><package android:name="com.whatsapp.w4b"/>|' "$M"
-          grep -q 'SYSTEM_ALERT_WINDOW' "$M" || \
-            sed -i 's|<application|<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n    <application|' "$M"
-          # Caller ID + blocking service, and the AdMob app id (Google's test id for now).
-          grep -q 'ScreeningService' "$M" || sed -i 's|</application>|        <service android:name=".ScreeningService" android:exported="true" android:permission="android.permission.BIND_SCREENING_SERVICE">\n            <intent-filter><action android:name="android.telecom.CallScreeningService"/></intent-filter>\n        </service>\n        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713"/>\n    </application>|' "$M"
-          # Our Android code (caller ID service + bridge to the app).
-          K=$(dirname "$(find android/app/src/main -name 'MainActivity.kt' | head -1)")
-          cp android_native/*.kt "$K/"
-          # Release shrinking (R8) removes WorkManager's database class (used by the ads SDK)
-          # and the app crashes on start. Keep it.
-          cp android_native/proguard-rules.pro android/app/proguard-rules.pro
-          grep -n 'ScreeningService\|CallStateReceiver\|READ_PHONE_STATE\|POST_NOTIFICATIONS\|APPLICATION_ID' "$M"
-
-      # Arabic font (Cairo, SIL Open Font License) from Google Fonts: one file per weight.
-      - name: Download Cairo font
-        run: |
-          mkdir -p fonts
-          for w in 400 600 700 800; do
-            # Without a browser name, Google Fonts answers with plain .ttf files.
-            css=$(curl -sSfL "https://fonts.googleapis.com/css2?family=Cairo:wght@$w")
-            url=$(echo "$css" | grep -o 'https://[^)]*\.ttf' | head -1)
-            test -n "$url" || { echo "no ttf for weight $w"; echo "$css"; exit 1; }
-            curl -sSfL "$url" -o "fonts/Cairo-$w.ttf"
-          done
-          curl -sSfL "https://raw.githubusercontent.com/google/fonts/main/ofl/cairo/OFL.txt" -o fonts/OFL.txt
-          ls -la fonts
-
-      - name: Get packages
-        run: flutter pub get
-
-      # Package name + app icon.
-      - name: App id and icon
-        run: |
-          G=android/app/build.gradle.kts
-          if [ -f "$G" ]; then
-            grep -q 'com.callerreveal.app' "$G" || cat >> "$G" <<'KTS'
-
-          android { defaultConfig { applicationId = "com.callerreveal.app" } }
-          KTS
-          else
-            sed -i 's|applicationId "[^"]*"|applicationId "com.callerreveal.app"|' android/app/build.gradle
-          fi
-          dart run flutter_launcher_icons
-          # Android's release lint crashes on some plugins (google_sign_in); it only checks, so skip it.
-          R=android/build.gradle.kts
-          grep -q 'lintVital' "$R" || cat >> "$R" <<'KTS'
-
-          subprojects {
-              tasks.matching { it.name.startsWith("lintVital") }.configureEach { enabled = false }
-          }
-          KTS
-
-      # Signing key: made once from the SIGNING_PASSWORD secret, then kept in the
-      # repo (keys/callerreveal.p12, useless without the password). Same key every
-      # build, so updates install over the old app. Prints SHA-1 for Google sign-in.
-      - name: Signing key
-        env:
-          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-        run: |
-          if [ -z "$SIGNING_PASSWORD" ]; then
-            echo "::warning::SIGNING_PASSWORD secret not set - using debug signing"; exit 0
-          fi
-          K=keys/callerreveal.p12
-          if [ ! -f "$K" ]; then
-            mkdir -p keys
-            keytool -genkeypair -storetype PKCS12 -keystore "$K" -alias callerreveal \
-              -keyalg RSA -keysize 4096 -validity 10000 \
-              -storepass "$SIGNING_PASSWORD" -keypass "$SIGNING_PASSWORD" \
-              -dname "CN=CallerReveal, O=CallerReveal, C=EG"
-            git config user.name "github-actions"; git config user.email "actions@github.com"
-            git add "$K"; git commit -m "Add app signing key (password-protected)"; git push
-          fi
-          echo "CR_KEYSTORE=$PWD/$K" >> "$GITHUB_ENV"
-          G=android/app/build.gradle.kts
-          cat >> "$G" <<'KTS'
-
-          android {
-              signingConfigs { create("cr") {
-                  storeFile = file(System.getenv("CR_KEYSTORE"))
-                  storePassword = System.getenv("SIGNING_PASSWORD")
-                  keyAlias = "callerreveal"
-                  keyPassword = System.getenv("SIGNING_PASSWORD")
-              } }
-              buildTypes { getByName("release") { signingConfig = signingConfigs.getByName("cr") } }
-          }
-          KTS
-          SHA=$(keytool -list -v -keystore "$K" -storepass "$SIGNING_PASSWORD" | grep -m1 'SHA1:' | sed 's/.*SHA1: //')
-          echo "SHA-1 for Google sign-in: $SHA"
-          echo "### SHA-1 for Google sign-in: \`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          signing-password: ${{ secrets.SIGNING_PASSWORD }}
 
       # Stops on code errors only (warnings are listed but don't fail the build).
       - name: Check code
@@ -260,3 +134,97 @@ jobs:
             adb logcat -d | grep -E "CallerRevealCID|ScreeningService|CallScreening|AndroidRuntime" | tail -40 > cid.txt || true
             echo "===== CALL SCREENING ====="; cat cid.txt
             grep -q "CallerRevealCID" cid.txt && echo "SCREENING SERVICE RAN" || (echo "SCREENING SERVICE DID NOT RUN" && exit 1)
+
+  # ---- Full test: only when asked (Actions tab, or: gh workflow run build-android.yml -f full_test=true) ----
+
+  # Walk-through with the test account, screenshots in light / dark / big text, fake calls online and offline.
+  full-test:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.full_test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v5
+
+      - name: Prepare the project
+        uses: ./.github/actions/prepare
+        with:
+          signing-password: ${{ secrets.SIGNING_PASSWORD }}
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Run the full test on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash .github/scripts/full_test.sh
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: full-test-screenshots
+          path: |
+            shots/
+            drive.log
+            calls.log
+          retention-days: 7
+
+  # The release APK on older and newer Android: opens, stays open, screens a call.
+  compat:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.full_test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 31, 35]
+    steps:
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: CallerReveal
+
+      - name: Android ${{ matrix.api }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            mkdir -p shots
+            adb install -r CallerReveal.apk
+            adb shell monkey -p com.callerreveal.app -c android.intent.category.LAUNCHER 1
+            sleep 30
+            adb exec-out screencap -p > shots/api${{ matrix.api }}_welcome.png
+            adb logcat -d -b crash | tail -40
+            adb shell pidof com.callerreveal.app && echo "APP IS RUNNING" || (echo "APP NOT RUNNING"; exit 1)
+            adb shell cmd role add-role-holder --user 0 android.app.role.CALL_SCREENING com.callerreveal.app
+            adb logcat -c
+            adb emu gsm call 01900000005
+            sleep 10
+            adb emu gsm cancel 01900000005
+            adb logcat -d | grep -E "CallerRevealCID|AndroidRuntime" | tail -20 | tee cid.txt
+            grep -q "CallerRevealCID" cid.txt && echo "SCREENING SERVICE RAN" || (echo "SCREENING SERVICE DID NOT RUN"; exit 1)
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: compat-api${{ matrix.api }}
+          path: shots/
+          retention-days: 7
