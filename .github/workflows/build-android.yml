@@ -12,6 +12,10 @@ on:
         description: "Full emulator test (screenshots, walk-through, fake calls, other Android versions)"
         type: boolean
         default: false
+      only_walkthrough:
+        description: "Only the walk-through and fake calls (no build, no other Android versions)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write # needed to publish the APK as a GitHub Release
@@ -19,6 +23,7 @@ permissions:
 
 jobs:
   build:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.only_walkthrough) }}
     runs-on: ubuntu-latest
 
     steps:
@@ -139,8 +144,7 @@ jobs:
 
   # Walk-through with the test account, screenshots in light / dark / big text, fake calls online and offline.
   full-test:
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.full_test
+    if: github.event_name == 'workflow_dispatch' && (inputs.full_test || inputs.only_walkthrough)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -194,7 +198,7 @@ jobs:
   # The release APK on older and newer Android: opens, stays open, screens a call.
   compat:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.full_test
+    if: github.event_name == 'workflow_dispatch' && inputs.full_test && !inputs.only_walkthrough
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
