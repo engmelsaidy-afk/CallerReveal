@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../brand.dart';
 import '../native.dart';
 import '../phone_utils.dart';
 
@@ -94,11 +95,19 @@ class _InviteScreenState extends State<InviteScreen> {
     final theme = Theme.of(context);
     final joined = (referral['joined'] as num?)?.toInt() ?? 0;
     final points = (referral['points'] as num?)?.toInt() ?? 0;
-    final nextIn = (referral['next_reward_in'] as num?)?.toInt();
     final rewards = ((referral['rewards'] as List?) ?? const [])
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
 
+    int? bonusEvery;
+    var bonusAmount = 0;
+    for (final r in rewards) {
+      final every = (r['every_n'] as num?)?.toInt() ?? 1;
+      if (every > 1) {
+        bonusEvery = every;
+        bonusAmount = (r['amount'] as num?)?.toInt() ?? 0;
+      }
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('ادعي أصحابك')),
       body: ListView(
@@ -140,18 +149,19 @@ class _InviteScreenState extends State<InviteScreen> {
             ),
             const Divider(height: 32),
           ],
+          _rewardCards(context, rewards),
+          if (bonusEvery != null) ...[
+            const SizedBox(height: 12),
+            _progress(context, joined, bonusEvery, bonusAmount),
+          ],
+          const SizedBox(height: 12),
           Row(
             children: [
-              Expanded(child: _stat(context, '$joined', 'صديق اشترك')),
+              Expanded(child: _stat(context, '$joined', 'صديق اشترك لحد دلوقتي')),
               const SizedBox(width: 12),
-              Expanded(child: _stat(context, '$points', 'نقطة')),
+              Expanded(child: _stat(context, '$points', 'نقطة كسبتها منهم')),
             ],
           ),
-          if (nextIn != null) ...[
-            const SizedBox(height: 12),
-            Text('فاضل $nextIn ${nextIn == 1 ? 'صديق' : 'أصدقاء'} على المكافأة الجاية',
-                textAlign: TextAlign.center, style: theme.textTheme.titleSmall),
-          ],
           const SizedBox(height: 24),
           Text('كود الدعوة بتاعك', style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
@@ -223,6 +233,94 @@ class _InviteScreenState extends State<InviteScreen> {
             style: theme.textTheme.bodySmall,
           ),
         ],
+      ),
+    );
+  }
+
+  /// "+1 for every friend" and "+10 more every 10 friends", from the server's reward rules.
+  Widget _rewardCards(BuildContext context, List<Map<String, dynamic>> rewards) {
+    final b = Brand.of(context);
+    if (rewards.isEmpty) return const SizedBox.shrink();
+    return Row(
+      children: [
+        for (var i = 0; i < rewards.length && i < 2; i++) ...[
+          if (i > 0) const SizedBox(width: 10),
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+              decoration: BoxDecoration(
+                color: (rewards[i]['every_n'] as num? ?? 1) > 1 ? b.greenSoft : b.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: b.border),
+              ),
+              child: Column(children: [
+                Text('+${rewards[i]['amount']}',
+                    style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800, color: b.green, height: 1.1)),
+                Text((rewards[i]['every_n'] as num? ?? 1) > 1 ? 'نقاط إضافية' : 'نقطة',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text(
+                  (rewards[i]['every_n'] as num? ?? 1) > 1
+                      ? 'مع كل ${rewards[i]['every_n']} أصدقاء'
+                      : 'لكل صديق يشترك',
+                  style: TextStyle(fontSize: 12, color: b.muted),
+                ),
+              ]),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// 7 of 10 friends: "3 more and you get +10 extra points".
+  Widget _progress(BuildContext context, int joined, int every, int amount) {
+    final b = Brand.of(context);
+    final done = joined % every;
+    final left = every - done;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              const Expanded(
+                  child: Text('لحد المكافأة الجاية', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+              Text('$done', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: b.green)),
+              Text(' من $every', style: TextStyle(color: b.muted)),
+            ]),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                for (var i = 0; i < every; i++) ...[
+                  if (i > 0) const SizedBox(width: 4),
+                  Expanded(
+                    child: Container(
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: i < done ? b.green : b.surface2,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text.rich(TextSpan(children: [
+              const TextSpan(text: 'فاضل '),
+              TextSpan(
+                  text: '$left ${left == 1 ? 'صديق' : 'أصدقاء'}',
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+              const TextSpan(text: ' وتاخد '),
+              TextSpan(
+                  text: '+$amount نقاط إضافية',
+                  style: TextStyle(fontWeight: FontWeight.w800, color: b.green)),
+              const TextSpan(text: '، فوق النقطة اللي بتاخدها عن كل واحد.'),
+            ])),
+          ],
+        ),
       ),
     );
   }

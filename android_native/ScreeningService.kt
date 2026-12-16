@@ -167,30 +167,58 @@ class ScreeningService : CallScreeningService() {
 
         // Look the number up while Android waits (it allows about 5 seconds),
         // then let the call ring. If the server is slow, ring anyway after 4 seconds.
+        // No answer: try again (up to 3 times), then use what the phone remembers.
         val responded = AtomicBoolean(false)
         val answer = {
             if (responded.compareAndSet(false, true)) respondToCall(details, allow)
         }
-        Handler(Looper.getMainLooper()).postDelayed({ answer() }, 4000)
+        val main = Handler(Looper.getMainLooper())
+        main.postDelayed({ answer() }, 4000)
         val started = System.currentTimeMillis()
         thread {
+            var res: JSONObject? = null
+            var serverError = false
+            var lastError: Exception? = null
+            var tries = 0
+            while (tries < 3 && res == null && !serverError &&
+                   System.currentTimeMillis() - started < 12_000) {
+                tries++
+                try {
+                    res = lookup(url, key, token, number)
+                    if (res == null) serverError = true
+                } catch (e: Exception) {
+                    lastError = e
+                    if (tries == 1) main.post { answer() } // let it ring meanwhile
+                    try { Thread.sleep(800) } catch (ie: InterruptedException) {}
+                }
+            }
+            val ms = System.currentTimeMillis() - started
             try {
-                val res = lookup(url, key, token, number)
-                val ms = System.currentTimeMillis() - started
-                if (res == null) {
-                    record("server_error", "(${ms}ms)")
-                    showOrNotify("srv", CallerOverlay.Kind.UNCONFIRMED, display(number),
-                        "مقدرناش نوصل للسيرفر دلوقتي", null, null)
+                if (res != null) {
+                    val how = notifyCaller(number, res!!)
+                    record(if (how.startsWith("unknown")) "no_data" else "shown",
+                        "(${ms}ms $how${if (tries > 1) " try $tries" else ""})")
                 } else {
-                    val how = notifyCaller(number, res)
-                    record(if (how.startsWith("unknown")) "no_data" else "shown", "(${ms}ms $how)")
+                    val why = if (serverError) "server_error" else "network_error: ${lastError?.javaClass?.simpleName}"
+                    val cached = OfflineStore.find(this, number)
+                    if (cached != null) {
+                        val how = present(number, cached.name, cached.confirmed, cached.score, cached.reports,
+                            reasonText(cached.reason), offline = true)
+                        record("offline", "($why ${ms}ms $how)")
+                    } else {
+                        record(why, "(${ms}ms tries $tries)")
+                        showOrNotify("net", CallerOverlay.Kind.UNCONFIRMED, display(number),
+                            if (serverError) "مقدرناش نوصل للسيرفر دلوقتي" else "مفيش إنترنت، مقدرناش نعرف المتصل",
+                            null, "بعد المكالمة تقدر تضيف اسمه", number)
+                        // Ask after the call anyway, so the name can still be added.
+                        if (phoneStateAllowed(this)) rememberForAfterCall(this, number, null)
+                        else askForName(this, number)
+                    }
                 }
             } catch (e: Exception) {
-                record("network_error: ${e.javaClass.simpleName}", "(${System.currentTimeMillis() - started}ms)")
-                showOrNotify("net", CallerOverlay.Kind.UNCONFIRMED, display(number),
-                    "مفيش إنترنت، مقدرناش نعرف المتصل", null, null)
+                record("error: ${e.javaClass.simpleName}", "(${ms}ms)")
             } finally {
-                Handler(Looper.getMainLooper()).post { answer() }
+                main.post { answer() }
             }
         }
     }
@@ -199,8 +227,8 @@ class ScreeningService : CallScreeningService() {
         val conn = URL("$url/functions/v1/api").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
-            conn.connectTimeout = 4000
-            conn.readTimeout = 4000
+            conn.connectTimeout = 2500
+            conn.readTimeout = 3500
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("apikey", key)
@@ -247,13 +275,21 @@ class ScreeningService : CallScreeningService() {
             confidence in setOf("verified", "owner_confirmed", "likely")
         val score = r.optInt("spam_score")
         val reports = r.optInt("spam_reports")
-        val reason = reasonText(str("spam_reason"))
+        // Remembered on this phone, for a later call from this number with no internet.
+        try {
+            OfflineStore.remember(this, number, name, confirmed, score, reports, str("spam_reason"))
+        } catch (ex: Exception) {}
+        return present(number, name, confirmed, score, reports, reasonText(str("spam_reason")), offline = false)
+    }
 
+    private fun present(number: String, name: String?, confirmed: Boolean, score: Int, reports: Int,
+                        reason: String?, offline: Boolean): String {
+        val note = if (offline) " · من غير نت" else ""
         if (name == null && score < 25) {
             // Unknown number: gray card with "add the name" (stays after the call).
             // Without the card permission, a notification asks instead.
             val how = showOrNotify("unknown", CallerOverlay.Kind.UNCONFIRMED, "رقم مش معروف لسه",
-                display(number), null, "تعرفه؟ أضف اسمه وساعد غيرك", number)
+                display(number) + note, null, "تعرفه؟ أضف اسمه وساعد غيرك", number)
             if (phoneStateAllowed(this)) rememberForAfterCall(this, number, null)
             else if (how.contains("notification")) askForName(this, number)
             return how
@@ -270,7 +306,7 @@ class ScreeningService : CallScreeningService() {
             CallerOverlay.Kind.SUSPICIOUS -> "⚠️ مشبوه" + (name?.let { ": $it" } ?: "")
             else -> name!!
         }
-        val line1 = display(number) + if (name != null && !confirmed) " · غير مؤكد" else ""
+        val line1 = display(number) + (if (name != null && !confirmed) " · غير مؤكد" else "") + note
         val line2 = if (score >= 25) "$reports بلاغ" + (reason?.let { " · $it" } ?: "") else null
         if (!confirmed && score < 25 && phoneStateAllowed(this)) rememberForAfterCall(this, number, name)
         return showOrNotify("known", kind, title, line1, line2, null,

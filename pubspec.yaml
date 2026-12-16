@@ -28,6 +28,18 @@ flutter:
   assets:
     - assets/branding/icon.png
     - assets/branding/invite.jpg
+    - fonts/OFL.txt
+  # Downloaded in CI (see the workflow): Cairo, SIL Open Font License.
+  fonts:
+    - family: Cairo
+      fonts:
+        - asset: fonts/Cairo-400.ttf
+        - asset: fonts/Cairo-600.ttf
+          weight: 600
+        - asset: fonts/Cairo-700.ttf
+          weight: 700
+        - asset: fonts/Cairo-800.ttf
+          weight: 800
 
 # App icon (generated in CI by: dart run flutter_launcher_icons)
 flutter_launcher_icons:

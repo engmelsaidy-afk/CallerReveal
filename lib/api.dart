@@ -81,6 +81,15 @@ class ApiError implements Exception {
   String toString() => 'ApiError($code)';
 }
 
+/// Values from the server shown in several screens.
+class AppInfo {
+  static int pointsPerConfirm = 2;
+
+  static void update(Map<String, dynamic> me) {
+    pointsPerConfirm = (me['points_per_confirm'] as num?)?.toInt() ?? pointsPerConfirm;
+  }
+}
+
 /// All calls go through the 'api' Edge Function; the app never reads tables.
 class Api {
   static Future<Map<String, dynamic>> _call(Map<String, dynamic> body,
@@ -120,6 +129,9 @@ class Api {
   static Future<Map<String, dynamic>> waTake(String id, String nonce, String e164) => _call(
       {'action': 'wa_take', 'id': id, 'nonce': nonce, 'number': e164},
       headers: {'x-wa-auth': '1'});
+
+  static Future<Map<String, dynamic>> offlineList() => _call({'action': 'offline_list'});
+  static Future<Map<String, dynamic>> appInfo() => _call({'action': 'app_info'}, headers: {'x-wa-auth': '1'});
 
   static Future<Map<String, dynamic>> me() => _call({'action': 'me'});
 

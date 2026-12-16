@@ -389,7 +389,7 @@ class _PhoneScreenState extends State<PhoneScreen> with WidgetsBindingObserver {
                   height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.chat),
           label: Text(waiting ? 'افتح واتساب تاني' : 'أكّد بواتساب'),
-          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF25D366)),
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: const Color(0xFF06331A)),
         ),
         if (waiting)
           TextButton(onPressed: _busy ? null : _stopWhatsApp, child: const Text('غيّر الرقم / ابدأ تاني')),

@@ -55,6 +55,7 @@ class MainActivity : FlutterActivity() {
                             "notifications" to notificationsAllowed(),
                             "overlay" to CallerOverlay.allowed(this),
                             "phoneState" to ScreeningService.phoneStateAllowed(this),
+                            "battery" to batteryUnrestricted(),
                             "onboarded" to prefs.getBoolean("onboarded", false),
                             "configured" to (prefs.getString("device_token", null) != null),
                             "lastTime" to prefs.getLong("last_time", 0L),
@@ -99,6 +100,8 @@ class MainActivity : FlutterActivity() {
                             "overlay" to CallerOverlay.allowed(this),
                             "notifications" to notificationsAllowed(),
                             "phone_state" to ScreeningService.phoneStateAllowed(this),
+                            "battery_unrestricted" to batteryUnrestricted(),
+                            "offline" to OfflineStore.info(this),
                         )
                     )
                     "takePendingNumber" -> {
@@ -186,8 +189,27 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(null)
                     }
+                    // Battery "Unrestricted", so Samsung doesn't cut the internet during calls.
+                    "openBattery" -> {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                        result.success(null)
+                    }
+                    "saveOffline" -> {
+                        val items = call.argument<String>("items") ?: "[]"
+                        Thread { OfflineStore.saveList(this, items) }.start()
+                        result.success(null)
+                    }
+                    "offlineInfo" -> result.success(OfflineStore.info(this))
+                    "getText" -> result.success(prefs.getString("text_" + call.argument<String>("key"), null))
+                    "setText" -> {
+                        prefs.edit().putString("text_" + call.argument<String>("key"), call.argument<String>("value")).apply()
+                        result.success(null)
+                    }
                     "clear" -> {
+                        val theme = prefs.getString("text_theme", null)
                         prefs.edit().clear().apply()
+                        if (theme != null) prefs.edit().putString("text_theme", theme).apply()
+                        OfflineStore.clear(this)
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -222,6 +244,11 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             false
         }
+    }
+
+    private fun batteryUnrestricted(): Boolean {
+        val pm = getSystemService(android.os.PowerManager::class.java) ?: return true
+        return pm.isIgnoringBatteryOptimizations(packageName)
     }
 
     private fun roleHeld(): Boolean {

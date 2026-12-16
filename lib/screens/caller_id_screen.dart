@@ -110,6 +110,9 @@ class _CallerIdScreenState extends State<CallerIdScreen> with WidgetsBindingObse
                   await Future.delayed(const Duration(milliseconds: 500));
                   _load();
                 }),
+                _perm('البطارية: غير مقيّد',
+                    'علشان النت ميتقطعش عن التطبيق وقت المكالمة. ادخل "البطارية" واختار "غير مقيّد"',
+                    _st['battery'] == true, () => NativeCallerId.openBattery()),
                 const SizedBox(height: 8),
                 Text('التطبيقات التانية', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),

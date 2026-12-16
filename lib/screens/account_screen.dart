@@ -6,16 +6,23 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../api.dart';
+import '../brand.dart';
 import '../config.dart';
 import '../logger.dart';
+import '../native.dart';
+import 'caller_id_screen.dart';
+import 'invite_screen.dart';
 import 'log_screen.dart';
 import 'name_screen.dart';
+import '../phone_utils.dart';
 
-/// My photo, my name and (for Pro) private search.
+/// My account, in sections: account, subscription and points, caller ID and privacy,
+/// look (dark / light), help. The app version is at the bottom.
 class AccountScreen extends StatefulWidget {
-  const AccountScreen({super.key, required this.me});
+  const AccountScreen({super.key, required this.me, this.onChanged});
 
   final Map<String, dynamic> me;
+  final VoidCallback? onChanged;
 
   @override
   State<AccountScreen> createState() => _AccountScreenState();
@@ -175,93 +182,282 @@ class _AccountScreenState extends State<AccountScreen> {
     ));
   }
 
+  Future<void> _signOut() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تسجيل الخروج؟'),
+        content: const Text('تمييز المتصل هيقف على الموبايل ده لحد ما تدخل تاني.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لأ')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('اخرج')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await NativeCallerId.clear();
+    try {
+      await GoogleSignIn().signOut();
+    } catch (_) {}
+    await Supabase.instance.client.auth.signOut();
+  }
+
+  Future<void> _chooseTheme() async {
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ValueListenableBuilder<String>(
+          valueListenable: AppTheme.choice,
+          builder: (ctx, current, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (value, label) in const [
+                ('server', 'تلقائي (حسب إعداد التطبيق)'),
+                ('dark', 'داكن'),
+                ('light', 'فاتح'),
+                ('system', 'زي إعداد الموبايل'),
+              ])
+                ListTile(
+                  title: Text(label),
+                  trailing: current == value ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.pop(ctx, value),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (v != null) await AppTheme.choose(v);
+  }
+
+  static const _themeNames = {
+    'server': 'تلقائي',
+    'dark': 'داكن',
+    'light': 'فاتح',
+    'system': 'زي الموبايل',
+  };
+
+  Widget _section(String title, List<Widget> rows) {
+    final b = Brand.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 18, 6, 6),
+          child: Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: b.muted)),
+        ),
+        Card(
+          margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++) ...[
+                if (i > 0) Divider(height: 1, color: b.border),
+                rows[i],
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final b = Brand.of(context);
     final theme = Theme.of(context);
+    final points = (widget.me['points'] as num?)?.toInt() ?? 0;
+    final isPro = widget.me['pro_plan'] != null;
+    final referral = widget.me['referral'] is Map ? widget.me['referral'] as Map : null;
     return Scaffold(
       appBar: AppBar(title: const Text('حسابي')),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 24 + MediaQuery.of(context).viewPadding.bottom),
         children: [
-          Center(
-            child: Stack(
-              children: [
-                CircleAvatar(
-                  radius: 56,
-                  backgroundImage: _photo != null ? NetworkImage(_photo!) : null,
-                  child: _photo == null ? const Icon(Icons.person, size: 56) : null,
-                ),
-                Positioned(
-                  bottom: 0,
-                  left: 0,
-                  child: IconButton.filled(
-                    onPressed: _busy ? null : _choosePhoto,
-                    icon: _busy
-                        ? const SizedBox(
-                            width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.camera_alt),
+          // Me: photo, name, phone, points
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  GestureDetector(
+                    onTap: _busy ? null : _choosePhoto,
+                    child: Stack(
+                      children: [
+                        CircleAvatar(
+                          radius: 32,
+                          backgroundColor: b.blueSoft,
+                          backgroundImage: _photo != null ? NetworkImage(_photo!) : null,
+                          child: _photo == null ? Icon(Icons.person, size: 32, color: b.accent) : null,
+                        ),
+                        Positioned(
+                          bottom: 0,
+                          left: 0,
+                          child: CircleAvatar(
+                            radius: 12,
+                            backgroundColor: b.accent,
+                            child: _busy
+                                ? SizedBox(
+                                    width: 12, height: 12,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: b.onAccent))
+                                : Icon(Icons.camera_alt, size: 14, color: b.onAccent),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [
+                          Flexible(
+                            child: Text(_name,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                          ),
+                          if (isPro) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                              decoration: BoxDecoration(color: b.accent, borderRadius: BorderRadius.circular(999)),
+                              child: Text('PRO',
+                                  style: TextStyle(color: b.onAccent, fontSize: 11, fontWeight: FontWeight.w800)),
+                            ),
+                          ],
+                        ]),
+                        Text(
+                          ltr(displayNumber('+${Supabase.instance.client.auth.currentUser?.phone ?? ''}')),
+                          style: TextStyle(color: b.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(color: b.greenSoft, borderRadius: BorderRadius.circular(14)),
+                    child: Column(children: [
+                      Text('$points',
+                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: b.green, height: 1.2)),
+                      Text('نقطة', style: TextStyle(fontSize: 11, color: b.onGreenSoft)),
+                    ]),
+                  ),
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 8),
-          Text(
-            _photoStatus == 'hidden'
-                ? 'صورتك اتخفت بسبب بلاغات من مستخدمين. اختار صورة تانية مناسبة.'
-                : 'الصورة بتظهر للناس لما يدوّروا على رقمك أو تتصل بيهم.',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(
-                color: _photoStatus == 'hidden' ? theme.colorScheme.error : null),
-          ),
-          const SizedBox(height: 24),
-          Card(
-            child: ListTile(
+          if (_photoStatus == 'hidden')
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('صورتك اتخفت بسبب بلاغات من مستخدمين. اختار صورة تانية مناسبة.',
+                  style: TextStyle(color: b.red, fontSize: 13)),
+            ),
+
+          _section('الحساب', [
+            ListTile(
               leading: const Icon(Icons.badge_outlined),
-              title: Text(_name),
-              subtitle: const Text('اسمك اللي بيظهر للناس'),
-              trailing: const Icon(Icons.edit),
+              title: const Text('اسمك اللي بيظهر للناس'),
+              subtitle: Text(_name),
+              trailing: const Icon(Icons.chevron_left),
               onTap: _editName,
             ),
-          ),
-          Card(
-            child: SwitchListTile(
-              secondary: const Icon(Icons.visibility_off),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('صورتك'),
+              subtitle: const Text('بتظهر للناس لما يدوّروا على رقمك'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: _busy ? null : _choosePhoto,
+            ),
+            ListTile(
+              leading: Text('G', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 22, color: b.accent)),
+              title: Text(_email == null ? 'اربط حساب جوجل' : 'حساب جوجل'),
+              subtitle: Text(_email ?? 'علشان تقدر تدخل بجوجل',
+                  textDirection: _email == null ? null : TextDirection.ltr),
+              trailing: _email == null
+                  ? Icon(Icons.chevron_left, color: b.muted)
+                  : Text('مربوط ✓', style: TextStyle(color: b.green, fontWeight: FontWeight.w700)),
+              onTap: _busy || _email != null ? null : _linkGoogle,
+            ),
+          ]),
+
+          _section('الاشتراك والنقاط', [
+            if (referral != null)
+              ListTile(
+                leading: const Icon(Icons.group_add_outlined),
+                title: const Text('ادعي أصحابك'),
+                subtitle: Text('${referral['joined'] ?? 0} صديق اشترك'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: () async {
+                  await Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => InviteScreen(
+                      referral: Map<String, dynamic>.from(referral),
+                      canEnterCode: widget.me['can_enter_code'] == true,
+                    ),
+                  ));
+                  widget.onChanged?.call();
+                },
+              ),
+            SwitchListTile(
+              secondary: Icon(Icons.visibility_off_outlined, color: b.accent),
               title: const Text('بحث مخفي'),
               subtitle: Text(_canPrivate
                   ? 'لما تدوّر على رقم، صاحبه مش هيعرف اسمك.'
-                  : 'لمشتركين Pro: صاحب الرقم مش هيعرف إنك اللي دوّرت.'),
+                  : 'لمشتركين Pro'),
               value: _private,
               onChanged: _busy || !_canPrivate ? null : _setPrivate,
             ),
-          ),
-          Card(
-            child: ListTile(
-              leading: const Text('G', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 22)),
-              title: Text(_email == null ? 'اربط حساب جوجل' : 'مربوط بجوجل'),
-              subtitle: Text(_email ?? 'علشان تقدر تدخل بجوجل من غير كود.',
-                  textDirection: _email == null ? null : TextDirection.ltr),
-              trailing: _email == null
-                  ? FilledButton(onPressed: _busy ? null : _linkGoogle, child: const Text('اربط'))
-                  : const Icon(Icons.check_circle, color: Colors.green),
-              onTap: _busy || _email != null ? null : _linkGoogle,
+          ]),
+
+          _section('تمييز المتصل', [
+            ListTile(
+              leading: const Icon(Icons.phone_in_talk_outlined),
+              title: const Text('إعدادات تمييز المتصل'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const CallerIdScreen())),
             ),
-          ),
-          Card(
-            child: ListTile(
+          ]),
+
+          _section('المظهر', [
+            ValueListenableBuilder<String>(
+              valueListenable: AppTheme.choice,
+              builder: (context, choice, _) => ListTile(
+                leading: Icon(theme.brightness == Brightness.dark ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
+                title: const Text('الشكل'),
+                subtitle: Text(_themeNames[choice] ?? choice),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: _chooseTheme,
+              ),
+            ),
+          ]),
+
+          _section('المساعدة', [
+            ListTile(
               leading: const Icon(Icons.support_agent),
               title: const Text('بلّغ عن مشكلة'),
-              subtitle: const Text('لو فيه حاجة مش شغالة، قولّنا.'),
               trailing: const Icon(Icons.chevron_left),
               onTap: () => Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => const LogScreen())),
             ),
+            ListTile(
+              leading: Icon(Icons.logout, color: b.red),
+              title: Text('تسجيل الخروج', style: TextStyle(color: b.red)),
+              onTap: _signOut,
+            ),
+          ]),
+
+          const SizedBox(height: 24),
+          Center(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(9),
+              child: Image.asset('assets/branding/icon.png', width: 36, height: 36),
+            ),
           ),
-          const SizedBox(height: 16),
-          Text(appVersionLabel,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
-          SizedBox(height: 16 + MediaQuery.of(context).viewPadding.bottom),
+          const SizedBox(height: 6),
+          Text('CallerReveal · $appVersionLabel',
+              textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700)),
         ],
       ),
     );

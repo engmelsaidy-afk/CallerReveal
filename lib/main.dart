@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'api.dart';
+import 'brand.dart';
 import 'config.dart';
 import 'logger.dart';
 import 'screens/home_screen.dart';
@@ -28,7 +30,14 @@ Future<void> main() async {
   if (supabaseUrl.isNotEmpty && supabaseKey.isNotEmpty) {
     await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
   }
+  // Cairo font license (shown in the app's licenses page).
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(['Cairo font'], await rootBundle.loadString('fonts/OFL.txt'));
+  });
+  await AppTheme.load();
   runApp(const CallerRevealApp());
+  // The server can switch the look (app_theme: dark | light | system).
+  Api.appInfo().then((i) => AppTheme.setServer(i['app_theme'])).catchError((_) {});
 }
 
 class CallerRevealApp extends StatelessWidget {
@@ -36,7 +45,9 @@ class CallerRevealApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: AppTheme.mode,
+      builder: (context, mode, _) => MaterialApp(
       title: 'CallerReveal',
       debugShowCheckedModeBanner: false,
       locale: const Locale('ar'),
@@ -46,18 +57,13 @@ class CallerRevealApp extends StatelessWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF1565C0),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorSchemeSeed: const Color(0xFF1565C0),
-        brightness: Brightness.dark,
-        useMaterial3: true,
-      ),
+      themeMode: mode,
+      theme: Brand.light.theme(Brightness.light),
+      darkTheme: Brand.dark.theme(Brightness.dark),
       home: supabaseUrl.isEmpty || supabaseKey.isEmpty
           ? const _MissingConfig()
           : const AuthGate(),
+    ),
     );
   }
 }
@@ -127,6 +133,8 @@ class _AuthGateState extends State<AuthGate> {
           );
         }
         final me = snap.data!;
+        AppTheme.setServer(me['app_theme']);
+        AppInfo.update(me);
         if (me['display_name'] == null) {
           AuthNotice.fromSignup = false;
           return NameScreen(onDone: _reload);

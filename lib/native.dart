@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:typed_data';
 
@@ -113,6 +114,28 @@ class NativeCallerId {
         });
       }
       await syncBlocked();
+      await syncOffline();
+    } catch (_) {}
+  }
+
+  static Future<String?> getText(String key) => _call<String>('getText', {'key': key});
+  static Future<void> setText(String key, String value) => _call('setText', {'key': key, 'value': value});
+
+  /// Battery "Unrestricted": opens CallerReveal's page in Android settings.
+  static Future<void> openBattery() => _call('openBattery');
+
+  /// Downloads the offline spam list when it is older than the server says (default a day).
+  static Future<void> syncOffline() async {
+    if (!available) return;
+    try {
+      final info = await _ch.invokeMapMethod<String, dynamic>('offlineInfo') ?? const {};
+      final updated = (info['updated'] as num?)?.toInt() ?? 0;
+      final hours = (await getText('offline_hours')) ?? '24';
+      final age = DateTime.now().millisecondsSinceEpoch - updated;
+      if (updated > 0 && age < (int.tryParse(hours) ?? 24) * 3600 * 1000) return;
+      final res = await Api.offlineList();
+      await setText('offline_hours', '${res['refresh_hours'] ?? 24}');
+      await _ch.invokeMethod('saveOffline', {'items': jsonEncode(res['items'] ?? const [])});
     } catch (_) {}
   }
 

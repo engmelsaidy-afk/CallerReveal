@@ -36,6 +36,9 @@
 //   WhatsApp sign-in (no login needed, except mode "link"):
 //   wa_start { number, mode, nonce }     -> code to send from WhatsApp + the app's WhatsApp number
 //   wa_take  { id, nonce, number }       -> pending / expired / verified (+ one-time password to sign in)
+//   app_info                             -> theme and other values the app shows before sign-in
+//
+//   offline_list                         -> spam numbers for calls with no internet (short hashes only)
 //
 // Phone numbers never reach the database: this function sends
 // HMAC-SHA256(NUMBER_HASH_KEY, "+E164") instead. The key is an Edge Function secret,
@@ -228,6 +231,11 @@ async function sha256Hex(text: string): Promise<string> {
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// Same on the phone: sha256("cr-offline-v1:+E164"), first 16 hex characters.
+async function offlineHash(e164: string): Promise<string> {
+  return (await sha256Hex("cr-offline-v1:" + e164)).slice(0, 16);
+}
+
 // Incoming call lookup from the Android call screening service (device token, no session).
 async function cidLookup(body: Record<string, unknown>): Promise<Response> {
   const token = String(body.device_token ?? "");
@@ -343,6 +351,7 @@ Deno.serve(async (req) => {
     }
     if (b.action === "wa_start") return waStart(req, b);
     if (b.action === "wa_take") return waTake(req, b);
+    if (b.action === "app_info") return rpc("api_app_info", {});
     return json({ error: "bad_request" }, 400);
   }
 
@@ -398,7 +407,8 @@ Deno.serve(async (req) => {
       }));
       if (res.status !== 200) return res;
       const { data: ads } = await admin.rpc("api_ads_left", { p_user: user.id });
-      return json({ ...(await res.json()), ...(ads ?? {}) });
+      const { data: info } = await admin.rpc("api_app_info");
+      return json({ ...(await res.json()), ...(ads ?? {}), ...(info ?? {}) });
     }
 
     case "set_profile":
@@ -421,15 +431,24 @@ Deno.serve(async (req) => {
         p_manual: action === "search",
       }));
 
-    case "report":
+    case "report": {
       if (!target) return json({ error: "invalid_number" }, 400);
-      return withPhoto(await rpc("api_report", {
+      const res = await withPhoto(await rpc("api_report", {
         p_user: user.id,
         p_hash: targetHash,
         p_country: countryOf(target),
         p_reason: String(body.reason ?? ""),
         p_note: body.note ? String(body.note) : null,
       }));
+      // A number reported as spam goes into the offline list (by a short hash the phone can compute).
+      if (res.status === 200 && String(body.reason ?? "") !== "safe") {
+        await admin.rpc("api_set_offline_hash", { p_hash: targetHash, p_offline: await offlineHash(target) });
+      }
+      return res;
+    }
+
+    case "offline_list":
+      return rpc("api_offline_list", {});
 
     case "label":
       if (!target) return json({ error: "invalid_number" }, 400);

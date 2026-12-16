@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../brand.dart';
 import '../phone_utils.dart';
 import 'blocks_screen.dart';
 
@@ -177,62 +178,107 @@ class _NumberScreenState extends State<NumberScreen> {
         done: 'اخترت "${n['name']}" كأدق اسم.');
   }
 
+  Widget _voteButton(String label, bool on, Color color, Color onColor, VoidCallback? tap) {
+    final b = Brand.of(context);
+    return Expanded(
+      child: SizedBox(
+        height: 44,
+        child: on
+            ? FilledButton(
+                onPressed: tap,
+                style: FilledButton.styleFrom(
+                    backgroundColor: color, foregroundColor: onColor, padding: EdgeInsets.zero),
+                child: Text(label),
+              )
+            : OutlinedButton(
+                onPressed: tap,
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: b.text, side: BorderSide(color: b.border), padding: EdgeInsets.zero),
+                child: Text(label),
+              ),
+      ),
+    );
+  }
+
   Widget _nameTile(Map<String, dynamic> n, bool canVote) {
+    final b = Brand.of(context);
     final theme = Theme.of(context);
     final myVote = (n['my_vote'] as num?)?.toInt();
     final myBest = n['my_best'] == true;
     final isOwner = n['is_owner'] == true;
     final confirmed = n['status'] == 'approved';
+    final pts = AppInfo.pointsPerConfirm;
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(n['name'] as String, style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      if (isOwner) _tag('صاحب الرقم', theme.colorScheme.primary),
-                      _tag(confirmed ? 'مؤكد' : 'غير مؤكد',
-                          confirmed ? Colors.green.shade700 : theme.colorScheme.outline),
-                      Text('✓ ${n['correct']}   ✗ ${n['wrong']}   ★ ${n['best']}',
-                          textDirection: TextDirection.ltr, style: theme.textTheme.bodySmall),
-                    ],
-                  ),
-                ],
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(n['name'] as String,
+                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                ),
+                Text('✓ ${n['correct']}  ✗ ${n['wrong']}  ★ ${n['best']}',
+                    textDirection: TextDirection.ltr, style: TextStyle(fontSize: 12, color: b.muted)),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (isOwner) _tag('صاحب الرقم', b.accent),
+                _tag(confirmed ? 'مؤكد' : 'غير مؤكد', confirmed ? b.green : b.muted),
+              ],
             ),
             if (canVote) ...[
-              IconButton(
-                tooltip: 'صح',
-                onPressed: _busy ? null : () => _vote(n, 'correct'),
-                icon: Icon(myVote == 1 ? Icons.check_circle : Icons.check_circle_outline,
-                    color: myVote == 1 ? Colors.green.shade700 : null),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  _voteButton('✓ صح', myVote == 1, b.green, theme.colorScheme.onSecondary,
+                      _busy ? null : () => _vote(n, 'correct')),
+                  const SizedBox(width: 6),
+                  _voteButton('✗ غلط', myVote == -1, b.red, Colors.white,
+                      _busy ? null : () => _vote(n, 'wrong')),
+                  const SizedBox(width: 6),
+                  _voteButton('★ الأدق', myBest, b.accent, b.onAccent, _busy ? null : () => _best(n)),
+                ],
               ),
-              IconButton(
-                tooltip: 'غلط',
-                onPressed: _busy ? null : () => _vote(n, 'wrong'),
-                icon: Icon(myVote == -1 ? Icons.cancel : Icons.cancel_outlined,
-                    color: myVote == -1 ? theme.colorScheme.error : null),
-              ),
-              IconButton(
-                tooltip: 'الأدق',
-                onPressed: _busy ? null : () => _best(n),
-                icon: Icon(myBest ? Icons.star : Icons.star_border,
-                    color: myBest ? Colors.amber.shade700 : null),
-              ),
+              if (myVote == 1) ...[
+                const SizedBox(height: 8),
+                Row(children: [
+                  Icon(confirmed ? Icons.check_circle : Icons.hourglass_top, size: 16, color: b.green),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      confirmed
+                          ? 'الاسم اتأكد، وكسبت +$pts نقطة على اختيارك.'
+                          : 'لو الاسم ده اتأكد، هتكسب +$pts نقطة.',
+                      style: TextStyle(fontSize: 12, color: b.green),
+                    ),
+                  ),
+                ]),
+              ],
             ],
           ],
         ),
       ),
     );
+  }
+
+  /// 2.0 -> "2 مكالمة في اليوم", 0.4 -> "حوالي 3 مكالمات في الأسبوع".
+  static String _avgText(double perDay) {
+    if (perDay <= 0) return 'مفيش مكالمات متسجلة الشهر ده (من مستخدمينا)';
+    if (perDay >= 1) {
+      final v = perDay == perDay.roundToDouble() ? perDay.toInt().toString() : perDay.toStringAsFixed(1);
+      return '$v مكالمة في اليوم (من مستخدمينا)';
+    }
+    final week = (perDay * 7).round();
+    if (week >= 1) return 'حوالي $week ${week == 1 ? 'مكالمة' : week <= 10 ? 'مكالمات' : 'مكالمة'} في الأسبوع (من مستخدمينا)';
+    return 'أقل من مكالمة في الأسبوع (من مستخدمينا)';
   }
 
   Widget _tag(String text, Color color) => Container(
@@ -277,8 +323,8 @@ class _NumberScreenState extends State<NumberScreen> {
     final (Color color, String spamText) = score >= 60
         ? (theme.colorScheme.error, 'مُبلّغ عنه كسبام')
         : score >= 25
-            ? (Colors.orange.shade700, 'مشبوه')
-            : (Colors.green.shade700, 'مفيش بلاغات كتير');
+            ? (Brand.of(context).amber, 'مشبوه')
+            : (Brand.of(context).green, 'مفيش بلاغات كتير');
 
     return Scaffold(
       appBar: AppBar(title: Text(displayNumber(widget.e164), textDirection: TextDirection.ltr)),
@@ -319,7 +365,7 @@ class _NumberScreenState extends State<NumberScreen> {
             const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: _busy ? null : _toggleBlock,
-              icon: Icon(blocked ? Icons.lock_open : Icons.block, color: Colors.orange.shade800),
+              icon: Icon(blocked ? Icons.lock_open : Icons.block, color: Brand.of(context).amber),
               label: Text(blocked ? 'فك الحظر' : 'احظر الرقم'),
             ),
           ] else ...[
@@ -388,18 +434,42 @@ class _NumberScreenState extends State<NumberScreen> {
               child: ListTile(
                 leading: const Icon(Icons.call),
                 title: const Text('متوسط المكالمات'),
-                subtitle: Text('${r['avg_calls_per_day'] ?? 0} مكالمة في اليوم (من مستخدمينا)'),
+                subtitle: Text(_avgText((r['avg_calls_per_day'] as num?)?.toDouble() ?? 0)),
               ),
             ),
             const SizedBox(height: 20),
             Text('الأسماء المسجّلة للرقم ده', style: theme.textTheme.titleMedium),
             const SizedBox(height: 4),
-            Text(
-              isMine
-                  ? 'دي الأسماء اللي الناس مسجّلينك بيها.'
-                  : 'علّم كل اسم صح ✓ أو غلط ✗، واختار نجمة ★ للاسم الأدق. ممكن أكتر من اسم يبقى صح.',
-              style: theme.textTheme.bodySmall,
-            ),
+            if (isMine)
+              Text('دي الأسماء اللي الناس مسجّلينك بيها.', style: theme.textTheme.bodySmall)
+            else
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Brand.of(context).greenSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                        color: Brand.of(context).green, borderRadius: BorderRadius.circular(10)),
+                    child: Text('+${AppInfo.pointsPerConfirm}',
+                        style: TextStyle(
+                            color: theme.colorScheme.onSecondary, fontWeight: FontWeight.w800)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'علّم ✓ على الاسم الصح (ممكن أكتر من اسم)، و★ على الأدق. '
+                      'لو الاسم اتأكد بعد كده، تكسب +${AppInfo.pointsPerConfirm} نقطة.',
+                      style: TextStyle(color: Brand.of(context).onGreenSoft, fontSize: 13),
+                    ),
+                  ),
+                ]),
+              ),
             const SizedBox(height: 8),
             if (names.isEmpty)
               const Padding(
@@ -427,14 +497,14 @@ class _NumberScreenState extends State<NumberScreen> {
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: _busy ? null : _toggleBlock,
-                icon: Icon(blocked ? Icons.lock_open : Icons.block, color: Colors.orange.shade800),
+                icon: Icon(blocked ? Icons.lock_open : Icons.block, color: Brand.of(context).amber),
                 label: Text(blocked ? 'فك الحظر' : 'احظر الرقم'),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: _busy || reported ? null : () => _report('safe'),
                 icon: Icon(Icons.thumb_up_alt_outlined,
-                    color: reported ? null : Colors.green.shade700),
+                    color: reported ? null : Brand.of(context).green),
                 label: Text(myReport == 'safe' ? 'قلت إنها مكالمة مفيدة ✓' : 'مكالمة مفيدة، مش سبام'),
               ),
             ],

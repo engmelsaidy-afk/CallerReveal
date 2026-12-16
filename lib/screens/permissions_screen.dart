@@ -72,7 +72,8 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     final overlay = _st['overlay'] == true;
     final phone = _st['phoneState'] == true;
     final notif = _st['notifications'] == true;
-    final all = role && overlay && phone && notif;
+    final battery = _st['battery'] == true;
+    final all = role && overlay && phone && notif && battery;
     return Scaffold(
       appBar: AppBar(title: const Text('جهّز تمييز المتصل'), automaticallyImplyLeading: false),
       body: SafeArea(
@@ -95,7 +96,11 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                 'مش بنقرا سجل مكالماتك', phone, NativeCallerId.requestPhoneState),
             _step(4, 'الإشعارات', 'للمكالمات المحظورة، ولو النافذة مش مسموحة', notif,
                 NativeCallerId.requestRole),
-            const OtherAppsSteps(firstNumber: 5),
+            _step(5, 'البطارية: غير مقيّد',
+                'علشان الموبايل ميقطعش النت عن التطبيق وقت المكالمة. '
+                'هتفتح صفحة التطبيق: ادخل على "البطارية" واختار "غير مقيّد" (Unrestricted)، وارجع هنا',
+                battery, NativeCallerId.openBattery),
+            const OtherAppsSteps(firstNumber: 6),
             const SizedBox(height: 24),
             FilledButton(
               onPressed: _done,

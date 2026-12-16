@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../brand.dart';
 
 /// What Pro gives, the plans (Pro and Pro Family, monthly or yearly), and the family.
 /// Buying comes later with Google Play billing.
@@ -16,14 +17,17 @@ class ProScreen extends StatefulWidget {
 }
 
 class _ProScreenState extends State<ProScreen> {
-  static const _features = [
-    (Icons.all_inclusive, 'بحث بلا حدود', 'دوّر على أي عدد من الأرقام كل يوم.'),
-    (Icons.block, 'من غير إعلانات', 'التطبيق كله من غير إعلانات.'),
-    (Icons.visibility, 'مين بحث عن رقمي', 'شوف أسامي الناس اللي دوّروا عليك ببلاش.'),
-    (Icons.visibility_off, 'بحث مخفي', 'دوّر على أي رقم من غير ما صاحبه يعرف إنك إنت.'),
-    (Icons.workspace_premium, 'علامة PRO', 'تظهر جنب اسمك للناس.'),
-  ];
   static const _planNames = {'monthly': 'شهري', 'yearly': 'سنوي'};
+  static const _proBenefits = [
+    'بحث بلا حدود عن أي رقم',
+    'من غير إعلانات خالص',
+    'مين بحث عن رقمك ببلاش',
+    'ابحث من غير ما اسمك يظهر',
+    'علامة Pro جنب اسمك',
+  ];
+
+  bool _yearly = false;
+  final _pages = PageController(viewportFraction: 0.88);
 
   Map<String, dynamic>? _family;
   final _code = TextEditingController();
@@ -37,6 +41,7 @@ class _ProScreenState extends State<ProScreen> {
 
   @override
   void dispose() {
+    _pages.dispose();
     _code.dispose();
     super.dispose();
   }
@@ -65,17 +70,98 @@ class _ProScreenState extends State<ProScreen> {
     }
   }
 
-  Widget _planCard(String title, String sub, IconData icon) => Card(
-        child: ListTile(
-          leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
-          title: Text(title),
-          subtitle: Text(sub),
-          trailing: const Wrap(spacing: 6, children: [
-            Chip(label: Text('شهري')),
-            Chip(label: Text('سنوي')),
-          ]),
+  /// Price from the server settings (price_pro_monthly, ...), or "soon".
+  String _price(String plan) {
+    final prices = (widget.me['prices'] as Map?) ?? const {};
+    final v = '${prices['${plan}_${_yearly ? 'yearly' : 'monthly'}'] ?? ''}'.trim();
+    return v.isEmpty ? 'قريبًا' : v;
+  }
+
+  Widget _planCard({
+    required String plan,
+    required String title,
+    required String sub,
+    required IconData icon,
+    required Color color,
+    required Color soft,
+    required Color onColor,
+    required List<String> benefits,
+    String? badge,
+  }) {
+    final b = Brand.of(context);
+    final current = widget.me['pro_tier'] == plan || (plan == 'pro' && widget.me['pro_plan'] != null && widget.me['pro_tier'] == null);
+    final price = _price(plan);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Container(
+        decoration: BoxDecoration(
+          color: b.surface,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: color, width: 2),
         ),
-      );
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(color: soft, borderRadius: BorderRadius.circular(14)),
+                child: Icon(icon, color: color, size: 28),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                  Text(sub, style: TextStyle(fontSize: 13, color: b.muted)),
+                ]),
+              ),
+              if (badge != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                  decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(999)),
+                  child: Text(badge, style: TextStyle(color: onColor, fontSize: 12, fontWeight: FontWeight.w800)),
+                ),
+            ]),
+            const SizedBox(height: 14),
+            for (final line in benefits)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(children: [
+                  Icon(Icons.check_circle, size: 18, color: b.green),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(line, style: const TextStyle(fontSize: 15))),
+                ]),
+              ),
+            const Spacer(),
+            Divider(color: b.border),
+            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text(price, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+              const SizedBox(width: 6),
+              if (price != 'قريبًا')
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(_yearly ? 'جنيه / سنة' : 'جنيه / شهر', style: TextStyle(color: b.muted)),
+                ),
+            ]),
+            const SizedBox(height: 10),
+            FilledButton(
+              onPressed: null, // Google Play billing comes later
+              style: FilledButton.styleFrom(
+                backgroundColor: color,
+                foregroundColor: onColor,
+                disabledBackgroundColor: color.withValues(alpha: 0.35),
+                disabledForegroundColor: onColor,
+                minimumSize: const Size.fromHeight(50),
+              ),
+              child: Text(current ? 'اشتراكك الحالي' : 'الاشتراك قريبًا على Google Play'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _familySection() {
     final f = _family;
@@ -188,39 +274,89 @@ class _ProScreenState extends State<ProScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final b = Brand.of(context);
     final theme = Theme.of(context);
     final plan = widget.me['pro_plan'] as String?;
+    final max = (_family?['max'] as num?)?.toInt() ?? 4;
     return Scaffold(
-      appBar: AppBar(title: const Text('CallerReveal Pro')),
+      appBar: AppBar(title: const Text('اشترك في Pro')),
       body: ListView(
-        padding: EdgeInsets.fromLTRB(20, 20, 20, 32 + MediaQuery.of(context).viewPadding.bottom),
+        padding: EdgeInsets.fromLTRB(0, 16, 0, 32 + MediaQuery.of(context).viewPadding.bottom),
         children: [
-          Icon(Icons.workspace_premium, size: 64, color: Colors.amber.shade700),
-          const SizedBox(height: 8),
-          Text(
-            plan != null ? 'إنت مشترك Pro (${_planNames[plan] ?? plan})' : 'اشترك في Pro',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.headlineSmall,
-          ),
-          const SizedBox(height: 16),
-          for (final (icon, title, text) in _features)
-            ListTile(
-              leading: Icon(icon, color: theme.colorScheme.primary),
-              title: Text(title),
-              subtitle: Text(text),
+          if (plan != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              child: Card(
+                color: b.greenSoft,
+                child: ListTile(
+                  leading: Icon(Icons.workspace_premium, color: b.green),
+                  title: Text('إنت مشترك Pro (${_planNames[plan] ?? plan})',
+                      style: TextStyle(color: b.onGreenSoft, fontWeight: FontWeight.w700)),
+                ),
+              ),
             ),
-          const SizedBox(height: 16),
-          Text('الاشتراكات', style: theme.textTheme.titleMedium),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('شهري')),
+                ButtonSegment(value: true, label: Text('سنوي')),
+              ],
+              selected: {_yearly},
+              showSelectedIcon: false,
+              onSelectionChanged: (s) => setState(() => _yearly = s.first),
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 470,
+            child: PageView(
+              controller: _pages,
+              children: [
+                _planCard(
+                  plan: 'pro',
+                  title: 'Pro',
+                  sub: 'لشخص واحد',
+                  icon: Icons.person,
+                  color: b.accent,
+                  soft: b.blueSoft,
+                  onColor: b.onAccent,
+                  benefits: _proBenefits,
+                ),
+                _planCard(
+                  plan: 'family',
+                  title: 'Pro العائلي',
+                  sub: 'لحد $max أشخاص',
+                  icon: Icons.family_restroom,
+                  color: b.green,
+                  soft: b.greenSoft,
+                  onColor: theme.colorScheme.onSecondary,
+                  badge: 'الأوفر',
+                  benefits: [
+                    'كل مميزات Pro لكل فرد',
+                    'ضيف لحد ${max - 1} أفراد بكود العيلة',
+                    'تشيل أي فرد في أي وقت',
+                    'اشتراك واحد ودفع واحد',
+                  ],
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 8),
-          _planCard('Pro', 'ليك إنت بس', Icons.person),
-          _planCard('Pro Family', 'لحد ${(_family?['max'] as num?)?.toInt() ?? 4} أشخاص، كل واحد بحسابه', Icons.family_restroom),
-          const SizedBox(height: 4),
-          Text('الاشتراك هيتفتح لما التطبيق ينزل على Google Play.',
-              textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+          Text('اسحب علشان تقارن بين الاشتراكين',
+              textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: b.muted)),
           const SizedBox(height: 20),
-          Text('Pro Family', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 8),
-          _familySection(),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Pro العائلي', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                _familySection(),
+              ],
+            ),
+          ),
         ],
       ),
     );
