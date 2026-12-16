@@ -84,8 +84,8 @@ jobs:
         run: |
           mkdir -p fonts
           for w in 400 600 700 800; do
-            css=$(curl -sSfL -A "Mozilla/5.0 (Windows NT 6.1) AppleWebKit/534.30 (KHTML, like Gecko) Chrome/12.0.742.112 Safari/534.30" \
-                  "https://fonts.googleapis.com/css2?family=Cairo:wght@$w")
+            # Without a browser name, Google Fonts answers with plain .ttf files.
+            css=$(curl -sSfL "https://fonts.googleapis.com/css2?family=Cairo:wght@$w")
             url=$(echo "$css" | grep -o 'https://[^)]*\.ttf' | head -1)
             test -n "$url" || { echo "no ttf for weight $w"; echo "$css"; exit 1; }
             curl -sSfL "$url" -o "fonts/Cairo-$w.ttf"
