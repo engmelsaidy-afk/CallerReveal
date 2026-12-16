@@ -1,0 +1,24 @@
+--- 1_spam (01900000001)
+12-16 18:24:11.099  6657  6657 I CallerRevealCID: started
+12-16 18:24:12.361  6657  7069 I CallerRevealCID: shown
+--- 2_suspicious (01900000002)
+12-16 18:24:29.553  6657  6657 I CallerRevealCID: started
+12-16 18:24:29.845  6657  7228 I CallerRevealCID: shown
+--- 3_business (01900000003)
+12-16 18:24:46.952  6657  6657 I CallerRevealCID: started
+12-16 18:24:47.664  6657  7289 I CallerRevealCID: shown
+--- 4_unconfirmed (01900000004)
+12-16 18:25:04.502  6657  6657 I CallerRevealCID: started
+12-16 18:25:05.265  6657  7345 I CallerRevealCID: shown
+--- 5_unknown (01900000005)
+12-16 18:25:22.200  6657  6657 I CallerRevealCID: started
+12-16 18:25:22.539  6657  7403 I CallerRevealCID: no_data
+--- 6_blocked (01900000006)
+12-16 18:25:39.488  6657  6657 I CallerRevealCID: started
+12-16 18:25:40.116  6657  7459 I CallerRevealCID: no_data
+--- 7_offline_spam_remembered (01900000001)
+12-16 18:26:01.100  6657  6657 I CallerRevealCID: started
+12-16 18:26:03.512  6657  7550 I CallerRevealCID: offline
+--- 8_offline_unknown (01900000008)
+12-16 18:26:18.396  6657  6657 I CallerRevealCID: started
+12-16 18:26:20.807  6657  7643 I CallerRevealCID: network_error: UnknownHostException
