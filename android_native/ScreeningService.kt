@@ -49,10 +49,11 @@ class ScreeningService : CallScreeningService() {
 
         // Remember a call whose number has no confirmed name, so when it ends
         // CallStateReceiver can ask "who was it? add the name".
-        fun rememberForAfterCall(context: Context, number: String, name: String?) {
+        fun rememberForAfterCall(context: Context, number: String, name: String?, prefill: String? = null) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("ac_number", number)
                 .putString("ac_name", name ?: "")
+                .putString("ac_prefill", prefill ?: "")
                 .putLong("ac_time", System.currentTimeMillis())
                 .apply()
         }
@@ -110,9 +111,12 @@ class ScreeningService : CallScreeningService() {
     }
 
     private var lastNumber = ""
+    // Name sent by the mobile network with the call (rare in Egypt), offered when adding a name.
+    private var networkName: String? = null
 
     override fun onScreenCall(details: Call.Details) {
         lastNumber = CrLog.mask(details.handle?.schemeSpecificPart ?: "")
+        networkName = try { details.callerDisplayName?.trim()?.takeIf { it.isNotEmpty() } } catch (e: Exception) { null }
         record("started")
         val allow = CallResponse.Builder().build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
@@ -133,10 +137,12 @@ class ScreeningService : CallScreeningService() {
                 respondToCall(details, CallResponse.Builder()
                     .setDisallowCall(true).setRejectCall(true).setSkipNotification(true).build())
                 record("hidden_blocked")
+                CallHistory.add(this, null, "blocked", "رقم مخفي")
                 post(CHANNEL_BLOCKED, 7001, "🚫 اتحظرت مكالمة من رقم مخفي", "احظر الأرقام المخفية: شغال", high = false)
             } else {
                 respondToCall(details, allow)
                 record("hidden_number")
+                CallHistory.add(this, null, "hidden", null)
                 showOrNotify("hidden", CallerOverlay.Kind.UNCONFIRMED, "📵 رقم مخفي", "المتصل مخبّي رقمه", null, null)
             }
             return
@@ -153,6 +159,7 @@ class ScreeningService : CallScreeningService() {
                     .build()
             )
             record("blocked", "rejected")
+            CallHistory.add(this, number, "blocked", null)
             notifyBlocked(number)
             return
         }
@@ -207,11 +214,12 @@ class ScreeningService : CallScreeningService() {
                         record("offline", "($why ${ms}ms $how)")
                     } else {
                         record(why, "(${ms}ms tries $tries)")
+                        CallHistory.add(this, number, "no_internet", networkName)
                         showOrNotify("net", CallerOverlay.Kind.UNCONFIRMED, display(number),
                             if (serverError) "مقدرناش نوصل للسيرفر دلوقتي" else "مفيش إنترنت، مقدرناش نعرف المتصل",
                             null, "بعد المكالمة تقدر تضيف اسمه", number)
                         // Ask after the call anyway, so the name can still be added.
-                        if (phoneStateAllowed(this)) rememberForAfterCall(this, number, null)
+                        if (phoneStateAllowed(this)) rememberForAfterCall(this, number, null, networkName)
                         else askForName(this, number)
                     }
                 }
@@ -261,7 +269,8 @@ class ScreeningService : CallScreeningService() {
     // Shows the colored card (or a notification if the card isn't allowed). Returns what was shown.
     private fun showOrNotify(tag: String, kind: CallerOverlay.Kind, title: String, line1: String,
                              line2: String?, hint: String?, number: String? = null): String {
-        if (CallerOverlay.show(this, kind, title, line1, line2, hint, number)) return "$tag overlay ${kind.name.lowercase()}"
+        if (CallerOverlay.show(this, kind, title, line1, line2, hint, number,
+                addName = number != null, prefill = networkName)) return "$tag overlay ${kind.name.lowercase()}"
         post(CHANNEL_CALLS, (tag + title).hashCode(), title, listOfNotNull(line1, line2).joinToString(" · "), high = true)
         return "$tag notification ${kind.name.lowercase()}"
     }
@@ -285,12 +294,20 @@ class ScreeningService : CallScreeningService() {
     private fun present(number: String, name: String?, confirmed: Boolean, score: Int, reports: Int,
                         reason: String?, offline: Boolean): String {
         val note = if (offline) " · من غير نت" else ""
+        CallHistory.add(this, number, when {
+            name == null && score < 25 -> "unknown"
+            score >= 60 -> "spam"
+            score >= 25 -> "suspicious"
+            confirmed -> "confirmed"
+            else -> "unconfirmed"
+        }, name ?: networkName)
         if (name == null && score < 25) {
             // Unknown number: gray card with "add the name" (stays after the call).
             // Without the card permission, a notification asks instead.
             val how = showOrNotify("unknown", CallerOverlay.Kind.UNCONFIRMED, "رقم مش معروف لسه",
-                display(number) + note, null, "تعرفه؟ أضف اسمه وساعد غيرك", number)
-            if (phoneStateAllowed(this)) rememberForAfterCall(this, number, null)
+                display(number) + note, networkName?.let { "الشبكة بتقول: $it" },
+                "تعرفه؟ أضف اسمه وساعد غيرك", number)
+            if (phoneStateAllowed(this)) rememberForAfterCall(this, number, null, networkName)
             else if (how.contains("notification")) askForName(this, number)
             return how
         }

@@ -9,6 +9,7 @@ import '../phone_utils.dart';
 import 'account_screen.dart';
 import 'blocks_screen.dart';
 import 'caller_id_screen.dart';
+import 'calls_screen.dart';
 import 'invite_screen.dart';
 import 'number_screen.dart';
 import 'permissions_screen.dart';
@@ -16,7 +17,7 @@ import 'phone_screen.dart';
 import 'pro_screen.dart';
 import 'who_searched_screen.dart';
 
-/// The app after sign-in: four tabs (home, blocked numbers, Pro, my account).
+/// The app after sign-in: five tabs (home, calls, blocked numbers, Pro, my account).
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.me, required this.onChanged});
 
@@ -62,23 +63,43 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// Opened from "who called you? add the name": show that number, ready to add a name.
+  // Kept until the number screen really opens: if this screen is rebuilt meanwhile,
+  // the next one opens it.
+  static String? _pendingNumber;
+  static String? _pendingAction;
+  static String? _pendingName;
+  bool _opening = false;
+
+  /// Opened from "who called you? add the name": show that number with the add-name box open.
   Future<void> _openPendingNumber() async {
     final e164 = await NativeCallerId.takePendingNumber();
-    final action = await NativeCallerId.takePendingAction();
-    if (e164 == null || !mounted) return;
-    Log.add('opened from add-name notification');
+    if (e164 != null) {
+      _pendingNumber = e164;
+      _pendingAction = await NativeCallerId.takePendingAction();
+      _pendingName = await NativeCallerId.takePendingName();
+    }
+    final number = _pendingNumber;
+    if (number == null || _opening || !mounted) return;
+    _opening = true;
+    Log.add('opened from add-name (${_pendingAction ?? 'view'})');
     Map<String, dynamic> result;
     try {
-      result = await Api.view(e164);
+      result = await Api.view(number);
     } catch (_) {
       result = const {'has_data': false};
     }
-    if (!mounted) return;
+    _opening = false;
+    if (!mounted || _pendingNumber != number) return;
+    final action = _pendingAction;
+    final hint = _pendingName;
+    _pendingNumber = _pendingAction = _pendingName = null;
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => NumberScreen(e164: e164, result: result, addName: action == 'add_name'),
+      builder: (_) => NumberScreen(e164: number, result: result, addName: action == 'add_name', nameHint: hint),
     ));
+    _calls.currentState?.reload();
   }
+
+  final _calls = GlobalKey<CallsScreenState>();
 
   // First time after sign-in: the permissions screen (once).
   // Then, after a new sign-up: "invite your friends" (once).
@@ -104,6 +125,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final b = Brand.of(context);
     final pages = [
       _HomeTab(me: widget.me, onChanged: widget.onChanged, openTab: (i) => setState(() => _tab = i)),
+      CallsScreen(key: _calls),
       const BlocksScreen(),
       ProScreen(me: widget.me),
       AccountScreen(me: widget.me, onChanged: widget.onChanged),
@@ -115,12 +137,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         onDestinationSelected: (i) {
           setState(() => _tab = i);
           if (i == 0) NativeCallerId.syncBlocked();
+          if (i == 1) _calls.currentState?.reload();
         },
         destinations: [
           NavigationDestination(
               icon: const Icon(Icons.home_outlined),
               selectedIcon: Icon(Icons.home, color: b.accent),
               label: 'الرئيسية'),
+          NavigationDestination(
+              icon: const Icon(Icons.call_outlined),
+              selectedIcon: Icon(Icons.call, color: b.accent),
+              label: 'المكالمات'),
           NavigationDestination(
               icon: const Icon(Icons.block_outlined),
               selectedIcon: Icon(Icons.block, color: b.accent),
@@ -462,7 +489,7 @@ class _HomeTabState extends State<_HomeTab> with WidgetsBindingObserver {
                           bg: b.redSoft,
                           title: 'المحظورين',
                           subtitle: 'الأرقام اللي حظرتها',
-                          onTap: () => widget.openTab(1),
+                          onTap: () => widget.openTab(2),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -539,7 +566,7 @@ class _HomeTabState extends State<_HomeTab> with WidgetsBindingObserver {
                       borderRadius: BorderRadius.circular(16),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(16),
-                        onTap: () => widget.openTab(2),
+                        onTap: () => widget.openTab(3),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                           child: Row(

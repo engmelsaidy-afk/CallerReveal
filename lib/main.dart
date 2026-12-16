@@ -78,11 +78,22 @@ class _AuthGateState extends State<AuthGate> {
   final _auth = Supabase.instance.client.auth;
   Future<Map<String, dynamic>>? _me;
   late final StreamSubscription<AuthState> _sub;
+  String _user = '';
+
+  static String _userKey(Session? s) =>
+      s == null ? '' : '${s.user.id}|${s.user.phone ?? ''}|${s.user.email ?? ''}';
 
   @override
   void initState() {
     super.initState();
-    _sub = _auth.onAuthStateChange.listen((_) {
+    // Reload only when the account really changes. A token refresh (every hour, and when
+    // the app comes back) must not rebuild the home screen: it was losing the number
+    // the app was opened for ("add the name" after a call).
+    _user = _userKey(_auth.currentSession);
+    _sub = _auth.onAuthStateChange.listen((state) {
+      final key = _userKey(state.session);
+      if (key == _user) return;
+      _user = key;
       if (mounted) setState(() => _me = null);
     });
   }

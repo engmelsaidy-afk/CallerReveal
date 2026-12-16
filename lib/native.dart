@@ -86,6 +86,22 @@ class NativeCallerId {
 
   static Future<void> setOnboarded() => _call('setOnboarded');
 
+  /// Name from the mobile network to put in the add-name box (rare), if any.
+  static Future<String?> takePendingName() => _call<String>('takePendingName');
+
+  /// Calls CallerReveal checked, newest first: {number, kind, name, time}.
+  static Future<List<Map<String, dynamic>>> callHistory() async {
+    final raw = await _call<String>('callHistory');
+    if (raw == null) return const [];
+    try {
+      return (jsonDecode(raw) as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<void> clearHistory() => _call('clearHistory');
+
   /// Package of the phone (dialer) app.
   static Future<String?> defaultDialer() => _call<String>('defaultDialer');
 

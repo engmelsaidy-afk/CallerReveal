@@ -25,13 +25,17 @@ const _reasonLabels = {
 /// Result of a number search: shown name, every name people use for it
 /// (vote correct / wrong / most accurate), spam info and actions.
 class NumberScreen extends StatefulWidget {
-  const NumberScreen({super.key, required this.e164, required this.result, this.addName = false});
+  const NumberScreen(
+      {super.key, required this.e164, required this.result, this.addName = false, this.nameHint});
 
   final String e164;
   final Map<String, dynamic> result;
 
   /// Opened from "who called you? add the name": open the name box right away.
   final bool addName;
+
+  /// Text to start the add-name box with (the name the mobile network sent).
+  final String? nameHint;
 
   @override
   State<NumberScreen> createState() => _NumberScreenState();
@@ -46,7 +50,7 @@ class _NumberScreenState extends State<NumberScreen> {
     super.initState();
     if (widget.addName) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _suggestName();
+        if (mounted) _suggestName(initial: widget.nameHint);
       });
     }
   }
@@ -103,8 +107,8 @@ class _NumberScreenState extends State<NumberScreen> {
     if (reason != null) await _report(reason);
   }
 
-  Future<void> _suggestName() async {
-    final ctrl = TextEditingController();
+  Future<void> _suggestName({String? initial}) async {
+    final ctrl = TextEditingController(text: initial ?? '');
     final name = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(

@@ -35,7 +35,8 @@ object CallerOverlay {
     // afterCall: centered card shown when the call ends ("who was it? add the name").
     fun show(context: Context, kind: Kind, title: String, line1: String, line2: String?,
              hint: String? = null, number: String? = null, afterCall: Boolean = false,
-             actionLabel: String = "✏️ أضف اسمه", addName: Boolean = false): Boolean {
+             actionLabel: String = "✏️ أضف اسمه", addName: Boolean = false,
+             prefill: String? = null): Boolean {
         if (!allowed(context) || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         main.post {
             try {
@@ -94,6 +95,7 @@ object CallerOverlay {
                                 android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                             it.putExtra("open_number", number)
                             if (addName) it.putExtra("open_action", "add_name")
+                            if (prefill != null) it.putExtra("open_name", prefill)
                             app.startActivity(it)
                         }
                     })

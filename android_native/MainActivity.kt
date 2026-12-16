@@ -22,10 +22,13 @@ class MainActivity : FlutterActivity() {
     private var pendingNumber: String? = null
     // "add_name": open the add-name box right away.
     private var pendingAction: String? = null
+    // Name to put in the add-name box (from the mobile network), if any.
+    private var pendingName: String? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         pendingNumber = intent?.getStringExtra("open_number")
         pendingAction = intent?.getStringExtra("open_action")
+        pendingName = intent?.getStringExtra("open_name")
         super.onCreate(savedInstanceState)
     }
 
@@ -34,6 +37,7 @@ class MainActivity : FlutterActivity() {
         intent.getStringExtra("open_number")?.let {
             pendingNumber = it
             pendingAction = intent.getStringExtra("open_action")
+            pendingName = intent.getStringExtra("open_name")
         }
     }
 
@@ -109,6 +113,13 @@ class MainActivity : FlutterActivity() {
                     }
                     "takePendingAction" -> {
                         result.success(pendingAction); pendingAction = null
+                    }
+                    "takePendingName" -> {
+                        result.success(pendingName); pendingName = null
+                    }
+                    "callHistory" -> result.success(CallHistory.read(this))
+                    "clearHistory" -> {
+                        CallHistory.clear(this); result.success(null)
                     }
                     "requestPhoneState" -> {
                         if (!ScreeningService.phoneStateAllowed(this)) {

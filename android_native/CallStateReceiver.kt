@@ -17,9 +17,10 @@ class CallStateReceiver : BroadcastReceiver() {
         val prefs = context.getSharedPreferences(ScreeningService.PREFS, Context.MODE_PRIVATE)
         val number = prefs.getString("ac_number", null) ?: return
         val name = prefs.getString("ac_name", "") ?: ""
+        val prefill = prefs.getString("ac_prefill", "")?.takeIf { it.isNotBlank() }
         val time = prefs.getLong("ac_time", 0L)
         // Once only (Android may send IDLE twice).
-        prefs.edit().remove("ac_number").remove("ac_name").remove("ac_time").apply()
+        prefs.edit().remove("ac_number").remove("ac_name").remove("ac_prefill").remove("ac_time").apply()
         if (System.currentTimeMillis() - time > 30 * 60_000L) return
 
         CallerOverlay.hide(context)
@@ -28,7 +29,7 @@ class CallStateReceiver : BroadcastReceiver() {
                 context, CallerOverlay.Kind.UNCONFIRMED,
                 "مين اللي كلمك؟", ScreeningService.display(number), null,
                 "تعرف صاحبه؟ أضف اسمه وساعد غيرك 🙌", number,
-                afterCall = true, actionLabel = "✏️ أضف اسمه", addName = true,
+                afterCall = true, actionLabel = "✏️ أضف اسمه", addName = true, prefill = prefill,
             )
         } else {
             CallerOverlay.show(
