@@ -250,7 +250,7 @@ jobs:
             adb logcat -d -b crash > crash.txt || true
             adb logcat -d | grep -E "AndroidRuntime|FATAL|flutter" | tail -80 > app.txt || true
             echo "===== CRASH LOG ====="; cat crash.txt; echo "===== APP LOG ====="; cat app.txt
-            adb shell pidof com.callerreveal.app && echo "APP IS RUNNING" || (echo "APP NOT RUNNING - it crashed" && exit 1)
+            adb shell pidof com.callerreveal.app && echo "APP IS RUNNING" || (echo "APP NOT RUNNING - it crashed"; adb logcat -d | grep -iE "callerreveal|ActivityManager|ActivityTaskManager|DEBUG|libc|lowmemory|flutter|Process" | tail -120; exit 1)
             adb shell cmd role add-role-holder --user 0 android.app.role.CALL_SCREENING com.callerreveal.app
             adb shell cmd role get-role-holders --user 0 android.app.role.CALL_SCREENING
             adb logcat -c
