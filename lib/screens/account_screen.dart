@@ -141,7 +141,7 @@ class _AccountScreenState extends State<AccountScreen> {
         onDone: () async {
           Navigator.of(ctx).pop();
           try {
-            final me = await Api.me();
+            final me = await Api.me(force: true);
             if (mounted) setState(() => _name = me['display_name'] as String? ?? _name);
           } catch (_) {}
         },

@@ -129,6 +129,7 @@ class NativeCallerId {
           'deviceToken': res['device_token'],
         });
       }
+      await syncNow();
       await syncBlocked();
       await syncOffline();
     } catch (_) {}
@@ -140,7 +141,8 @@ class NativeCallerId {
   /// Battery "Unrestricted": opens CallerReveal's page in Android settings.
   static Future<void> openBattery() => _call('openBattery');
 
-  /// Downloads the offline spam list when it is older than the server says (default a day).
+  /// The file of spam numbers and business names (note 58): the whole file every
+  /// few days (the server decides), only the changes in between.
   static Future<void> syncOffline() async {
     if (!available) return;
     try {
@@ -149,9 +151,26 @@ class NativeCallerId {
       final hours = (await getText('offline_hours')) ?? '24';
       final age = DateTime.now().millisecondsSinceEpoch - updated;
       if (updated > 0 && age < (int.tryParse(hours) ?? 24) * 3600 * 1000) return;
-      final res = await Api.offlineList();
+      final since = await getText('offline_since');
+      final res = await Api.offlineList(since: (since == null || since.isEmpty || updated == 0) ? null : since);
       await setText('offline_hours', '${res['refresh_hours'] ?? 24}');
-      await _ch.invokeMethod('saveOffline', {'items': jsonEncode(res['items'] ?? const [])});
+      if (res['full'] == false) {
+        await _ch.invokeMethod('mergeOffline', {
+          'items': jsonEncode(res['items'] ?? const []),
+          'removed': jsonEncode(res['removed'] ?? const []),
+        });
+      } else {
+        await _ch.invokeMethod('saveOffline', {'items': jsonEncode(res['items'] ?? const [])});
+      }
+      if (res['now'] is String) await setText('offline_since', res['now'] as String);
+    } catch (_) {}
+  }
+
+  /// Sends the calls and 👍 / 👎 the phone collected (when the app opens).
+  static Future<void> syncNow() async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod('syncNow', {'force': true});
     } catch (_) {}
   }
 

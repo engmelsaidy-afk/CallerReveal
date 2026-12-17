@@ -38,7 +38,8 @@
 //   wa_take  { id, nonce, number }       -> pending / expired / verified (+ one-time password to sign in)
 //   app_info                             -> theme and other values the app shows before sign-in
 //
-//   offline_list                         -> spam numbers for calls with no internet (short hashes only)
+//   offline_list { since? }              -> spam numbers and business names for the phone (short hashes), changes after since
+//   cid_sync     { device_token, events } -> calls and 👍 / 👎 the phone collected (batch)
 //
 // Phone numbers never reach the database: this function sends
 // HMAC-SHA256(NUMBER_HASH_KEY, "+E164") instead. The key is an Edge Function secret,
@@ -215,6 +216,49 @@ async function offlineHash(e164: string): Promise<string> {
   return (await sha256Hex("cr-offline-v1:" + e164)).slice(0, 16);
 }
 
+// A number with spam or a business name goes into the phone's offline file (58),
+// by a short hash the phone can compute. The file itself only carries business names.
+async function markOffline(res: Response, hash: string, e164: string): Promise<Response> {
+  if (res.status !== 200) return res;
+  try {
+    const d = await res.clone().json();
+    if (Number(d?.spam_score ?? 0) > 0 || d?.confidence === "verified") {
+      await admin.rpc("api_set_offline_hash", { p_hash: hash, p_offline: await offlineHash(e164) });
+    }
+  } catch { /* the reply is still sent */ }
+  return res;
+}
+
+// Calls and 👍 / 👎 the phone collected, sent in one batch (57).
+// events: [{ kind: "call" | "vote", number, at, name_id?, vote? }]
+async function cidSync(body: Record<string, unknown>): Promise<Response> {
+  const token = String(body.device_token ?? "");
+  if (!/^[0-9a-f]{64}$/.test(token)) return json({ error: "not_signed_in" }, 401);
+  if (!Array.isArray(body.events)) return json({ error: "bad_request" }, 400);
+  const events: Record<string, unknown>[] = [];
+  for (const raw of (body.events as unknown[]).slice(0, 300)) {
+    if (!raw || typeof raw !== "object") continue;
+    const e = raw as Record<string, unknown>;
+    const kind = String(e.kind ?? "");
+    if (kind !== "call" && kind !== "vote") continue;
+    const target = toE164(e.number);
+    if (!target) continue;
+    const hash = await hashNumber(target);
+    if (!hash) return json({ error: "server_error" }, 500);
+    const at = typeof e.at === "string" && !isNaN(Date.parse(e.at)) ? e.at : new Date().toISOString();
+    if (kind === "call") {
+      events.push({ kind, hash, at });
+    } else {
+      const nameId = Number(e.name_id);
+      const vote = String(e.vote ?? "");
+      if (!Number.isSafeInteger(nameId) || nameId <= 0) continue;
+      if (vote !== "correct" && vote !== "wrong") continue;
+      events.push({ kind, hash, at, name_id: nameId, vote });
+    }
+  }
+  return rpc("api_cid_sync", { p_token_hash: await sha256Hex(token), p_events: events });
+}
+
 // Incoming call lookup from the Android call screening service (device token, no session).
 async function cidLookup(body: Record<string, unknown>): Promise<Response> {
   const token = String(body.device_token ?? "");
@@ -223,11 +267,11 @@ async function cidLookup(body: Record<string, unknown>): Promise<Response> {
   if (!target) return json({ error: "invalid_number" }, 400);
   const hash = await hashNumber(target);
   if (!hash) return json({ error: "server_error" }, 500);
-  return rpc("api_cid_lookup", {
+  return markOffline(await rpc("api_cid_lookup", {
     p_token_hash: await sha256Hex(token),
     p_hash: hash,
     p_country: countryOf(target),
-  });
+  }), hash, target);
 }
 
 // 👍 / 👎 on the name shown during a call, from the card after the call.
@@ -398,6 +442,7 @@ Deno.serve(async (req) => {
     }
     if (b.action === "cid_lookup") return cidLookup(b);
     if (b.action === "cid_vote") return cidVote(b);
+    if (b.action === "cid_sync") return cidSync(b);
     if (b.action === "revoke_device" && /^[0-9a-f]{64}$/.test(String(b.device_token ?? ""))) {
       return rpc("api_revoke_device", { p_token_hash: await sha256Hex(String(b.device_token)) });
     }
@@ -458,12 +503,12 @@ Deno.serve(async (req) => {
     case "search":
     case "lookup":
       if (!target) return json({ error: "invalid_number" }, 400);
-      return withPhoto(await rpc("api_lookup", {
+      return markOffline(await withPhoto(await rpc("api_lookup", {
         p_user: user.id,
         p_hash: targetHash,
         p_country: countryOf(target),
         p_manual: action === "search",
-      }));
+      })), targetHash!, target);
 
     case "report": {
       if (!target) return json({ error: "invalid_number" }, 400);
@@ -481,8 +526,11 @@ Deno.serve(async (req) => {
       return res;
     }
 
-    case "offline_list":
-      return rpc("api_offline_list", {});
+    case "offline_list": {
+      // since: the "now" of the last download; the reply has only the changes after it.
+      const since = typeof body.since === "string" && !isNaN(Date.parse(body.since)) ? body.since : null;
+      return rpc("api_offline_list", since ? { p_since: since } : {});
+    }
 
     case "label":
       if (!target) return json({ error: "invalid_number" }, 400);
@@ -653,11 +701,11 @@ Deno.serve(async (req) => {
 
     case "view":
       if (!target) return json({ error: "invalid_number" }, 400);
-      return withPhoto(await rpc("api_view", {
+      return markOffline(await withPhoto(await rpc("api_view", {
         p_user: user.id,
         p_hash: targetHash,
         p_country: countryOf(target),
-      }));
+      })), targetHash!, target);
 
     case "scramble":
       // Old builds call this after WhatsApp sign-in. Changing the password signs the

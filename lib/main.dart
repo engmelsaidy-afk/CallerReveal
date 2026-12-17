@@ -109,7 +109,12 @@ class _AuthGateState extends State<AuthGate> {
     super.dispose();
   }
 
-  void _reload() => setState(() => _me = null);
+  // After an action, or pull to refresh: ask the server, not the copy on the phone.
+  bool _force = false;
+  void _reload() => setState(() {
+        _me = null;
+        _force = true;
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -120,7 +125,10 @@ class _AuthGateState extends State<AuthGate> {
       return const PhoneScreen(mode: PhoneMode.linkGoogle);
     }
 
-    _me ??= Api.me();
+    if (_me == null) {
+      _me = Api.me(force: _force);
+      _force = false;
+    }
     return FutureBuilder<Map<String, dynamic>>(
       future: _me,
       builder: (context, snap) {

@@ -221,6 +221,25 @@ class ScreeningService : CallScreeningService() {
             respondToCall(details, allow); return
         }
 
+        // Note 57/58: a caller this phone looked up recently, or one in the file
+        // (spam / business), is shown from the phone. The call is queued for the server.
+        val recent = OfflineStore.recent(this, number)
+        val inFile = if (recent == null) OfflineStore.fromFile(this, number) else null
+        val local = recent ?: inFile?.takeIf { it.name != null || it.score >= 25 }
+        if (local != null) {
+            respondToCall(details, allow)
+            try {
+                shownNameId = local.nameId
+                val how = present(number, local.name, local.confirmed, local.score, local.reports,
+                    reasonText(local.reason), offline = false)
+                record("phone", "(${if (recent != null) "recent" else "file"} $how)")
+            } catch (e: Exception) {
+                record("error: ${e.javaClass.simpleName}", "(phone)")
+            }
+            SyncQueue.call(this, number)
+            return
+        }
+
         // Look the number up while Android waits (it allows about 5 seconds),
         // then let the call ring. If the server is slow, ring anyway after 4 seconds.
         // No answer: try again (up to 3 times), then use what the phone remembers.
@@ -258,6 +277,7 @@ class ScreeningService : CallScreeningService() {
                     val why = if (serverError) "server_error" else "network_error: ${lastError?.javaClass?.simpleName}"
                     val cached = OfflineStore.find(this, number)
                     if (cached != null) {
+                        SyncQueue.call(this, number)
                         val how = present(number, cached.name, cached.confirmed, cached.score, cached.reports,
                             reasonText(cached.reason), offline = true)
                         record("offline", "($why ${ms}ms $how)")
@@ -336,7 +356,7 @@ class ScreeningService : CallScreeningService() {
         shownNameId = if (r.optBoolean("is_mine")) 0L else r.optLong("name_id", 0L)
         // Remembered on this phone, for a later call from this number with no internet.
         try {
-            OfflineStore.remember(this, number, name, confirmed, score, reports, str("spam_reason"))
+            OfflineStore.remember(this, number, name, confirmed, score, reports, str("spam_reason"), shownNameId)
         } catch (ex: Exception) {}
         return present(number, name, confirmed, score, reports, reasonText(str("spam_reason")), offline = false)
     }

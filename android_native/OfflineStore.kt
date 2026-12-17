@@ -6,11 +6,14 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-// What the phone knows about callers when there is no internet during a call:
-// 1. The spam list downloaded from the server once a day (short hashes only, no names).
-// 2. The last callers this phone looked up (kept only on this phone).
+// What the phone knows about callers without asking the server:
+// 1. The file downloaded from the server: spam numbers and business names
+//    (short hashes only, no personal names). Whole every few days, changes in between.
+// 2. The last callers this phone looked up (kept only on this phone). A caller seen
+//    within cache_caller_hours is shown from here, without a request (note 57).
 object OfflineStore {
-    class Entry(val name: String?, val confirmed: Boolean, val score: Int, val reports: Int, val reason: String?)
+    class Entry(val name: String?, val confirmed: Boolean, val score: Int, val reports: Int, val reason: String?,
+                val nameId: Long = 0L, val time: Long = 0L)
 
     private const val CACHE = "callerreveal_cache"
     private const val CACHE_MAX = 300
@@ -24,14 +27,37 @@ object OfflineStore {
 
     private fun file(ctx: Context) = File(ctx.filesDir, "offline_list.json")
 
-    // items: [[hash, score, reports, reason], ...]
-    fun saveList(ctx: Context, itemsJson: String) {
+    private fun write(ctx: Context, arr: JSONArray) {
         val tmp = File(ctx.filesDir, "offline_list.tmp")
-        tmp.writeText(itemsJson)
+        tmp.writeText(arr.toString())
         tmp.renameTo(file(ctx))
         ctx.getSharedPreferences(ScreeningService.PREFS, Context.MODE_PRIVATE).edit()
             .putLong("offline_updated", System.currentTimeMillis()).apply()
         list = null
+    }
+
+    // The whole file. items: [[hash, score, reports, reason, business name or null], ...]
+    @Synchronized
+    fun saveList(ctx: Context, itemsJson: String) {
+        write(ctx, JSONArray(itemsJson))
+    }
+
+    // Changes since the last download: new or changed items, and hashes that left the file.
+    @Synchronized
+    fun mergeList(ctx: Context, itemsJson: String, removedJson: String) {
+        val byKey = LinkedHashMap<String, JSONArray>()
+        val f = file(ctx)
+        if (f.exists()) {
+            try {
+                val old = JSONArray(f.readText())
+                for (i in 0 until old.length()) old.getJSONArray(i).let { byKey[it.getString(0)] = it }
+            } catch (e: Exception) {}
+        }
+        val removed = JSONArray(removedJson)
+        for (i in 0 until removed.length()) byKey.remove(removed.getString(i))
+        val items = JSONArray(itemsJson)
+        for (i in 0 until items.length()) items.getJSONArray(i).let { byKey[it.getString(0)] = it }
+        write(ctx, JSONArray(byKey.values))
     }
 
     fun info(ctx: Context): Map<String, Any> {
@@ -48,7 +74,8 @@ object OfflineStore {
             val map = HashMap<String, Entry>(arr.length() * 2)
             for (i in 0 until arr.length()) {
                 val it = arr.getJSONArray(i)
-                map[it.getString(0)] = Entry(null, false, it.optInt(1), it.optInt(2),
+                val business = if (it.length() > 4 && !it.isNull(4)) it.optString(4).takeIf { n -> n.isNotBlank() } else null
+                map[it.getString(0)] = Entry(business, business != null, it.optInt(1), it.optInt(2),
                     it.optString(3).takeIf { r -> r.isNotBlank() })
             }
             list = map
@@ -58,8 +85,9 @@ object OfflineStore {
         }
     }
 
-    // Remember what the server said about this caller (for a later call with no internet).
-    fun remember(ctx: Context, e164: String, name: String?, confirmed: Boolean, score: Int, reports: Int, reason: String?) {
+    // Remember what the server said about this caller (shown from here for a while, and with no internet).
+    fun remember(ctx: Context, e164: String, name: String?, confirmed: Boolean, score: Int, reports: Int,
+                 reason: String?, nameId: Long = 0L) {
         val prefs = ctx.getSharedPreferences(CACHE, Context.MODE_PRIVATE)
         val e = prefs.edit()
         if (prefs.all.size >= CACHE_MAX) {
@@ -70,23 +98,35 @@ object OfflineStore {
         }
         e.putString(key(e164), JSONObject()
             .put("n", name ?: "").put("c", confirmed).put("s", score).put("r", reports)
-            .put("why", reason ?: "").put("t", System.currentTimeMillis()).toString())
+            .put("why", reason ?: "").put("id", nameId).put("t", System.currentTimeMillis()).toString())
         e.apply()
     }
 
-    fun find(ctx: Context, e164: String): Entry? {
-        val k = key(e164)
-        ctx.getSharedPreferences(CACHE, Context.MODE_PRIVATE).getString(k, null)?.let {
-            return try {
-                val o = JSONObject(it)
-                Entry(o.optString("n").takeIf { n -> n.isNotBlank() }, o.optBoolean("c"),
-                    o.optInt("s"), o.optInt("r"), o.optString("why").takeIf { w -> w.isNotBlank() })
-            } catch (e: Exception) {
-                null
-            }
+    private fun cached(ctx: Context, e164: String): Entry? {
+        val s = ctx.getSharedPreferences(CACHE, Context.MODE_PRIVATE).getString(key(e164), null) ?: return null
+        return try {
+            val o = JSONObject(s)
+            Entry(o.optString("n").takeIf { n -> n.isNotBlank() }, o.optBoolean("c"),
+                o.optInt("s"), o.optInt("r"), o.optString("why").takeIf { w -> w.isNotBlank() },
+                o.optLong("id"), o.optLong("t"))
+        } catch (e: Exception) {
+            null
         }
-        return load(ctx)?.get(k)
     }
+
+    // A caller this phone looked up within cache_caller_hours (a setting from the server).
+    fun recent(ctx: Context, e164: String): Entry? {
+        val hours = ctx.getSharedPreferences(ScreeningService.PREFS, Context.MODE_PRIVATE)
+            .getString("text_cfg_cache_caller_hours", null)?.toLongOrNull() ?: 24L
+        val c = cached(ctx, e164) ?: return null
+        return if (System.currentTimeMillis() - c.time < hours * 3_600_000L) c else null
+    }
+
+    // The file: spam numbers and business names.
+    fun fromFile(ctx: Context, e164: String): Entry? = load(ctx)?.get(key(e164))
+
+    // Anything the phone knows (used when the server can't be reached).
+    fun find(ctx: Context, e164: String): Entry? = cached(ctx, e164) ?: fromFile(ctx, e164)
 
     fun clear(ctx: Context) {
         ctx.getSharedPreferences(CACHE, Context.MODE_PRIVATE).edit().clear().apply()

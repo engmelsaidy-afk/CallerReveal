@@ -53,6 +53,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _openPendingNumber();
+      NativeCallerId.syncNow();
       NativeCallerId.syncOffline();
     }
   }
@@ -368,7 +369,11 @@ class _HomeTabState extends State<_HomeTab> with WidgetsBindingObserver {
 
     return Scaffold(
       body: SafeArea(
-        child: ListView(
+        child: RefreshIndicator(
+          // Pull down: fresh points and searches from the server.
+          onRefresh: () async => widget.onChanged(),
+          child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.zero,
           children: [
             // Brand header: logo, name, tagline, points.
@@ -596,6 +601,7 @@ class _HomeTabState extends State<_HomeTab> with WidgetsBindingObserver {
               ),
             ),
           ],
+        ),
         ),
       ),
     );

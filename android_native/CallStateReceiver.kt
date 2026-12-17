@@ -15,6 +15,9 @@ class CallStateReceiver : BroadcastReceiver() {
         if (intent.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
         if (intent.getStringExtra(TelephonyManager.EXTRA_STATE) != TelephonyManager.EXTRA_STATE_IDLE) return
 
+        // Calls and 👍 / 👎 collected on the phone go out every few hours (note 57).
+        SyncQueue.flushIfDue(context)
+
         val prefs = context.getSharedPreferences(ScreeningService.PREFS, Context.MODE_PRIVATE)
         val number = prefs.getString("ac_number", null) ?: return
         val name = prefs.getString("ac_name", "") ?: ""

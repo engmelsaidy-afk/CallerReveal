@@ -210,6 +210,16 @@ class MainActivity : FlutterActivity() {
                         Thread { OfflineStore.saveList(this, items) }.start()
                         result.success(null)
                     }
+                    "mergeOffline" -> {
+                        val items = call.argument<String>("items") ?: "[]"
+                        val removed = call.argument<String>("removed") ?: "[]"
+                        Thread { OfflineStore.mergeList(this, items, removed) }.start()
+                        result.success(null)
+                    }
+                    "syncNow" -> {
+                        SyncQueue.flushIfDue(this, force = call.argument<Boolean>("force") ?: true)
+                        result.success(SyncQueue.size(this))
+                    }
                     "offlineInfo" -> result.success(OfflineStore.info(this))
                     "getText" -> result.success(prefs.getString("text_" + call.argument<String>("key"), null))
                     "setText" -> {

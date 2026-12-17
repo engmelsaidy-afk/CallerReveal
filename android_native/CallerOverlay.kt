@@ -14,7 +14,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import kotlin.concurrent.thread
 
 // Colored card shown on top of the incoming call screen.
 // Needs "Display over other apps"; without it the app falls back to a notification.
@@ -233,24 +232,15 @@ object CallerOverlay {
                     }
                 }
                 fun vote(v: String) {
-                    page(if (v == "correct") "شكرًا! 👍" else "تمام 👎",
-                        "بنسجّل رأيك…", null)
-                    thread {
-                        val ok = ScreeningService.sendVote(app, number, nameId, v)
-                        main.post {
-                            if (current !== card) return@post
-                            if (!ok) {
-                                page("مقدرناش نسجّل رأيك", "اتأكد إن الإنترنت شغال", row(button("✕") { hide(app) }))
-                                closeSoon(8_000L)
-                            } else if (v == "correct") {
-                                page("شكرًا! 👍", "صوتك بيساعد الناس تعرف مين بيكلمهم", null)
-                                closeSoon(2_500L)
-                            } else {
-                                page("تحب تقترح الاسم الصح؟", "لو عارف صاحب الرقم، اكتب اسمه وساعد غيرك",
-                                    row(button("✏️ اقترح الاسم") { openAddName() }, button("لأ شكرًا") { hide(app) }))
-                                closeSoon(60_000L)
-                            }
-                        }
+                    // Kept on the phone and sent with the next batch (note 57): no waiting here.
+                    SyncQueue.vote(app, number, nameId, v)
+                    if (v == "correct") {
+                        page("شكرًا! 👍", "صوتك بيساعد الناس تعرف مين بيكلمهم", null)
+                        closeSoon(2_500L)
+                    } else {
+                        page("تحب تقترح الاسم الصح؟", "لو عارف صاحب الرقم، اكتب اسمه وساعد غيرك",
+                            row(button("✏️ اقترح الاسم") { openAddName() }, button("لأ شكرًا") { hide(app) }))
+                        closeSoon(60_000L)
                     }
                 }
                 page("اللي كلمك كان $name؟", ScreeningService.display(number),

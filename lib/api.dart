@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'logger.dart';
+import 'native.dart';
 import 'points_history.dart';
 
 /// Error from the server, with an Arabic message ready to show.
@@ -86,13 +89,25 @@ class ApiError implements Exception {
 class AppInfo {
   static int pointsPerConfirm = 2;
 
+  /// How long things are kept on the phone (hours), set on the server (note 57).
+  static int meRefreshHours = 6;
+
   static void update(Map<String, dynamic> me) {
     pointsPerConfirm = (me['points_per_confirm'] as num?)?.toInt() ?? pointsPerConfirm;
+    final timing = me['timing'];
+    if (timing is Map) {
+      meRefreshHours = (timing['me_refresh_hours'] as num?)?.toInt() ?? meRefreshHours;
+      // The Android caller ID service reads these as text "cfg_<name>".
+      for (final e in timing.entries) {
+        if (e.value is num) NativeCallerId.setText('cfg_${e.key}', '${e.value}');
+      }
+    }
   }
 }
 
 /// All calls go through the 'api' Edge Function; the app never reads tables.
 class Api {
+  static const _ownPoints = {'me', 'ad_reward', 'buy_search', 'who_searched'};
   static Future<Map<String, dynamic>> _call(Map<String, dynamic> body,
       {Map<String, String>? headers}) async {
     try {
@@ -104,6 +119,11 @@ class Api {
       }
       if (data is Map<String, dynamic>) {
         if (data['error'] is String) throw ApiError(data['error'] as String, data);
+        // Replies carry my points balance, so it stays fresh without asking "me" (note 57).
+        // The actions that change points record the change themselves.
+        if (data['points'] is num && !_ownPoints.contains(body['action'])) {
+          await PointsHistory.balance(data['points']);
+        }
         return data;
       }
       throw ApiError('server_error');
@@ -131,7 +151,6 @@ class Api {
       {'action': 'wa_take', 'id': id, 'nonce': nonce, 'number': e164},
       headers: {'x-wa-auth': '1'});
 
-  static Future<Map<String, dynamic>> offlineList() => _call({'action': 'offline_list'});
   static Future<Map<String, dynamic>> appInfo() => _call({'action': 'app_info'}, headers: {'x-wa-auth': '1'});
 
   /// Full emulator test only: fake numbers +2019000000xx (allowed for the test account only).
@@ -140,11 +159,48 @@ class Api {
     return Map<String, dynamic>.from(res.data as Map);
   }
 
-  static Future<Map<String, dynamic>> me() async {
+  /// My account. Kept on the phone for AppInfo.meRefreshHours (a server setting) and
+  /// until the day changes; [force] asks the server (after an action, or pull to refresh).
+  static Future<Map<String, dynamic>> me({bool force = false}) async {
+    final uid = Supabase.instance.client.auth.currentUser?.id ?? '';
+    final now = DateTime.now();
+    final today = '${now.year}-${now.month}-${now.day}';
+    if (!force) {
+      try {
+        final raw = await NativeCallerId.getText('me_cache');
+        if (raw != null && raw.isNotEmpty) {
+          final c = jsonDecode(raw) as Map<String, dynamic>;
+          final age = now.millisecondsSinceEpoch - ((c['t'] as num?)?.toInt() ?? 0);
+          final hours = (c['h'] as num?)?.toInt() ?? AppInfo.meRefreshHours;
+          // My photo comes as a link that works for an hour: with a photo, ask again after that.
+          final photo = (c['data'] as Map?)?['photo_url'] != null;
+          final maxAge = photo ? 55 * 60 * 1000 : hours * 3600 * 1000;
+          if (c['uid'] == uid && c['day'] == today && age >= 0 && age < maxAge) {
+            final me = Map<String, dynamic>.from(c['data'] as Map);
+            Log.add('api me (phone)');
+            return me;
+          }
+        }
+      } catch (_) {}
+    }
     final r = await _call({'action': 'me'});
     await PointsHistory.balance(r['points']);
+    AppInfo.update(r);
+    try {
+      await NativeCallerId.setText('me_cache', jsonEncode({
+        'uid': uid,
+        'day': today,
+        't': now.millisecondsSinceEpoch,
+        'h': AppInfo.meRefreshHours,
+        'data': r,
+      }));
+    } catch (_) {}
     return r;
   }
+
+  /// The phone's file of spam numbers and business names; [since] gives only the changes.
+  static Future<Map<String, dynamic>> offlineList({String? since}) =>
+      _call({'action': 'offline_list', if (since != null) 'since': since});
 
   /// [refCode] is the friend's invite code, only used on first sign-up.
   static Future<Map<String, dynamic>> setProfile(String name, {String? refCode}) =>
