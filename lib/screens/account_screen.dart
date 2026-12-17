@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -14,6 +13,7 @@ import 'caller_id_screen.dart';
 import 'invite_screen.dart';
 import 'log_screen.dart';
 import 'name_screen.dart';
+import 'points_screen.dart';
 import '../phone_utils.dart';
 
 /// My account, in sections: account, subscription and points, caller ID and privacy,
@@ -34,47 +34,6 @@ class _AccountScreenState extends State<AccountScreen> {
   late bool _private = widget.me['private_search'] == true;
   late String _name = widget.me['display_name'] as String? ?? '';
   bool _busy = false;
-
-  // The account has an email only after Google is linked (phone accounts have an empty email "").
-  String? get _email {
-    final e = Supabase.instance.client.auth.currentUser?.email ?? '';
-    return e.isNotEmpty ? e : null;
-  }
-
-  Future<void> _linkGoogle() async {
-    setState(() => _busy = true);
-    try {
-      final google = GoogleSignIn(serverClientId: googleWebClientId);
-      await google.signOut();
-      final account = await google.signIn();
-      if (account == null) return;
-      final idToken = (await account.authentication).idToken;
-      if (idToken == null) {
-        _snack('جوجل ما رجّعش بيانات الحساب. جرّب تاني.');
-        return;
-      }
-      await Api.linkGoogle(idToken);
-      await Supabase.instance.client.auth.refreshSession();
-      Log.add('google linked');
-      _snack('تمام! من دلوقتي تقدر تدخل بجوجل على طول.');
-      if (mounted) setState(() {});
-    } on ApiError catch (e) {
-      _snack(e.message);
-    } catch (e) {
-      Log.add('link google error $e');
-      _snack('الربط فشل. جرّب تاني.');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  bool get _canPrivate =>
-      ((widget.me['pro_features'] as List?) ?? const []).contains('private_search');
-
-  void _snack(String text) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-  }
 
   Future<void> _pick(ImageSource source) async {
     final file = await ImagePicker().pickImage(
@@ -196,9 +155,6 @@ class _AccountScreenState extends State<AccountScreen> {
     );
     if (ok != true) return;
     await NativeCallerId.clear();
-    try {
-      await GoogleSignIn().signOut();
-    } catch (_) {}
     await Supabase.instance.client.auth.signOut();
   }
 
@@ -368,19 +324,17 @@ class _AccountScreenState extends State<AccountScreen> {
               trailing: const Icon(Icons.chevron_left),
               onTap: _busy ? null : _choosePhoto,
             ),
-            ListTile(
-              leading: Text('G', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 22, color: b.accent)),
-              title: Text(_email == null ? 'اربط حساب جوجل' : 'حساب جوجل'),
-              subtitle: Text(_email ?? 'علشان تقدر تدخل بجوجل',
-                  textDirection: _email == null ? null : TextDirection.ltr),
-              trailing: _email == null
-                  ? Icon(Icons.chevron_left, color: b.muted)
-                  : Text('مربوط ✓', style: TextStyle(color: b.green, fontWeight: FontWeight.w700)),
-              onTap: _busy || _email != null ? null : _linkGoogle,
-            ),
           ]),
 
           _section('الاشتراك والنقاط', [
+            ListTile(
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: const Text('سجل نقاطي'),
+              subtitle: Text('رصيدك $points نقطة'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => PointsScreen(points: points))),
+            ),
             if (referral != null)
               ListTile(
                 leading: const Icon(Icons.group_add_outlined),

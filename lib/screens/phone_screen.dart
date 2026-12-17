@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'package:google_sign_in/google_sign_in.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
@@ -237,9 +236,6 @@ class _PhoneScreenState extends State<PhoneScreen> with WidgetsBindingObserver {
   Future<void> _leaveGoogleSignup() async {
     try {
       await Api.discardEmpty();
-    } catch (_) {}
-    try {
-      await GoogleSignIn().signOut();
     } catch (_) {}
     await _auth.signOut();
   }

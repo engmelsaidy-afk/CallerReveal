@@ -27,9 +27,9 @@
 //   device_token                         -> long-lived token for the phone's caller ID service
 //   revoke_device { device_token }
 //   cid_lookup   { device_token, number } -> incoming call lookup, no login session needed
+//   cid_vote     { device_token, number, name_id, vote } -> 👍 correct / 👎 wrong after a call
 //   discard_empty                        -> delete my account if it has no phone and no profile
-//   link_google  { id_token }            -> add a Google account to my account
-//   send_log     { text, note, device }  -> diagnostic log the user chose to send
+//   send_log     { text, note, device }  -> diagnostic log the user chose to send (saved in Storage)
 //   report_error { message, stack, device } -> automatic error report
 //   family_status / family_join { code } / family_leave / family_remove { member_id }
 //
@@ -162,27 +162,6 @@ async function withPhoto(res: Response): Promise<Response> {
   return json({ ...rest, photo_url: await signedPhoto(photo_path) }, res.status);
 }
 
-// Google "Web application" client of this app (public value).
-const GOOGLE_WEB_CLIENT_ID =
-  "390007922115-86abbrdllkfb2ktfnmleui5a5fn2msfn.apps.googleusercontent.com";
-
-// Checks a Google ID token with Google and returns the verified email.
-async function googleEmail(idToken: string): Promise<string | null> {
-  try {
-    const r = await fetch(
-      "https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(idToken),
-    );
-    if (!r.ok) return null;
-    const t = await r.json();
-    if (t.aud !== GOOGLE_WEB_CLIENT_ID) return null;
-    if (t.email_verified !== true && t.email_verified !== "true") return null;
-    if (Number(t.exp) * 1000 < Date.now()) return null;
-    return typeof t.email === "string" ? t.email.toLowerCase() : null;
-  } catch {
-    return null;
-  }
-}
-
 const countryOf = (e164: string) => (e164.startsWith("+20") ? "EG" : "XX");
 
 // Turn what the user typed into E.164 (+201001234567). Egypt is the default country.
@@ -249,6 +228,60 @@ async function cidLookup(body: Record<string, unknown>): Promise<Response> {
     p_hash: hash,
     p_country: countryOf(target),
   });
+}
+
+// 👍 / 👎 on the name shown during a call, from the card after the call.
+async function cidVote(body: Record<string, unknown>): Promise<Response> {
+  const token = String(body.device_token ?? "");
+  if (!/^[0-9a-f]{64}$/.test(token)) return json({ error: "not_signed_in" }, 401);
+  const target = toE164(body.number);
+  if (!target) return json({ error: "invalid_number" }, 400);
+  const nameId = Number(body.name_id);
+  if (!Number.isSafeInteger(nameId) || nameId <= 0) return json({ error: "bad_request" }, 400);
+  const vote = String(body.vote ?? "");
+  if (vote !== "correct" && vote !== "wrong") return json({ error: "bad_request" }, 400);
+  const hash = await hashNumber(target);
+  if (!hash) return json({ error: "server_error" }, 500);
+  return rpc("api_cid_vote", {
+    p_token_hash: await sha256Hex(token),
+    p_hash: hash,
+    p_name_id: nameId,
+    p_vote: vote,
+  });
+}
+
+// ---------- Diagnostic logs: text files in a private bucket, opened through a signed link ----------
+const LOG_BUCKET = "app-logs";
+const LOG_DAYS = 30;
+
+async function saveLog(userId: string, text: string): Promise<{ path: string; url: string } | null> {
+  const day = new Date().toISOString().slice(0, 10);
+  const path = `${day}/${userId}-${Date.now()}.txt`;
+  const { error } = await admin.storage.from(LOG_BUCKET)
+    .upload(path, new TextEncoder().encode(text), { contentType: "text/plain; charset=utf-8", upsert: false });
+  if (error) {
+    console.error("log upload", error.message);
+    return null;
+  }
+  const { data } = await admin.storage.from(LOG_BUCKET).createSignedUrl(path, LOG_DAYS * 86400);
+  return { path, url: data?.signedUrl ?? "" };
+}
+
+// Delete the day folders older than LOG_DAYS (the rows go in the daily clean-up).
+async function purgeOldLogs() {
+  try {
+    const { data: days } = await admin.storage.from(LOG_BUCKET).list("", { limit: 100 });
+    const cutoff = new Date(Date.now() - (LOG_DAYS + 1) * 86400_000).toISOString().slice(0, 10);
+    for (const d of days ?? []) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d.name) || d.name >= cutoff) continue;
+      const { data: files } = await admin.storage.from(LOG_BUCKET).list(d.name, { limit: 1000 });
+      if (files?.length) {
+        await admin.storage.from(LOG_BUCKET).remove(files.map((f) => `${d.name}/${f.name}`));
+      }
+    }
+  } catch (e) {
+    console.error("purge logs", String(e));
+  }
 }
 
 const randomHex = (n: number) =>
@@ -364,6 +397,7 @@ Deno.serve(async (req) => {
       return json({ error: "bad_request" }, 400);
     }
     if (b.action === "cid_lookup") return cidLookup(b);
+    if (b.action === "cid_vote") return cidVote(b);
     if (b.action === "revoke_device" && /^[0-9a-f]{64}$/.test(String(b.device_token ?? ""))) {
       return rpc("api_revoke_device", { p_token_hash: await sha256Hex(String(b.device_token)) });
     }
@@ -591,37 +625,22 @@ Deno.serve(async (req) => {
       return json({ ok: true, deleted: true });
     }
 
-    case "link_google": {
-      if (!own) return json({ error: "no_verified_phone" }, 400);
-      const email = await googleEmail(String(body.id_token ?? ""));
-      if (!email) return json({ error: "bad_google_token" }, 400);
-      if ((user.email ?? "").toLowerCase() === email) return json({ ok: true, email });
-
-      // Someone else has this email? Only an empty half-finished Google sign-up may be removed.
-      const { data: owner } = await admin.rpc("api_email_owner", { p_email: email });
-      if (owner?.user_id && owner.user_id !== user.id) {
-        if (owner.has_phone || owner.has_profile) return json({ error: "email_in_use" }, 400);
-        await admin.auth.admin.deleteUser(owner.user_id);
-      }
-      const { error } = await admin.auth.admin.updateUserById(user.id, {
-        email,
-        email_confirm: true,
-      });
-      if (error) {
-        console.error("link_google", error.message);
-        return json({ error: "server_error" }, 500);
-      }
-      return json({ ok: true, email });
-    }
-
-    case "send_log":
-      return rpc("api_send_log", {
+    case "send_log": {
+      const { data: allowed } = await admin.rpc("api_can_send_log", { p_user: user.id });
+      if (allowed !== true) return json({ error: "logs_limit" }, 400);
+      const saved = await saveLog(user.id, String(body.text ?? "").slice(0, 80000));
+      if (!saved) return json({ error: "server_error" }, 500);
+      const res = await rpc("api_send_log", {
         p_user: user.id,
         p_app: String((body.device as Record<string, unknown>)?.app ?? ""),
         p_device: body.device ?? {},
         p_note: String(body.note ?? "").slice(0, 300),
-        p_log: String(body.text ?? "").slice(0, 80000),
+        p_log_path: saved.path,
+        p_log_url: saved.url,
       });
+      await purgeOldLogs();
+      return res;
+    }
 
     case "report_error":
       return rpc("api_report_error", {

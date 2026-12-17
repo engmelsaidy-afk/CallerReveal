@@ -67,8 +67,6 @@ void main() {
 
     // Sign in: new account path (signs in if the account exists), test SMS code.
     await tap(find.text('تسجيل جديد'));
-    await shot('02_auth_choice');
-    await tap(find.text('واتساب (كود على رقمك)'));
     await shot('03_whatsapp');
     await tap(find.text('كود SMS (أرقام التجربة بس)'));
     await t.enterText(find.byType(TextField).first, testPhone);

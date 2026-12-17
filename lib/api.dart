@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'logger.dart';
+import 'points_history.dart';
 
 /// Error from the server, with an Arabic message ready to show.
 class ApiError implements Exception {
@@ -139,7 +140,11 @@ class Api {
     return Map<String, dynamic>.from(res.data as Map);
   }
 
-  static Future<Map<String, dynamic>> me() => _call({'action': 'me'});
+  static Future<Map<String, dynamic>> me() async {
+    final r = await _call({'action': 'me'});
+    await PointsHistory.balance(r['points']);
+    return r;
+  }
 
   /// [refCode] is the friend's invite code, only used on first sign-up.
   static Future<Map<String, dynamic>> setProfile(String name, {String? refCode}) =>
@@ -169,10 +174,18 @@ class Api {
       _call({'action': 'vote_name', 'name_id': nameId, 'vote': vote});
 
   /// Spends points for one more search today.
-  static Future<Map<String, dynamic>> buySearch() => _call({'action': 'buy_search'});
+  static Future<Map<String, dynamic>> buySearch() async {
+    final r = await _call({'action': 'buy_search'});
+    await PointsHistory.change(-((r['spent'] as num?)?.toInt() ?? 0), 'extra_search', r['points']);
+    return r;
+  }
 
   /// Who looked up my number (free for Pro, otherwise costs points).
-  static Future<Map<String, dynamic>> whoSearched() => _call({'action': 'who_searched'});
+  static Future<Map<String, dynamic>> whoSearched() async {
+    final r = await _call({'action': 'who_searched'});
+    await PointsHistory.change(-((r['spent'] as num?)?.toInt() ?? 0), 'who_searched', r['points']);
+    return r;
+  }
 
   static Future<Map<String, dynamic>> setPrivateSearch(bool on) =>
       _call({'action': 'set_private_search', 'on': on});
@@ -199,7 +212,11 @@ class Api {
       _call({'action': 'apply_referral', 'code': code});
 
   /// Points for a rewarded ad watched to the end (daily limit on the server).
-  static Future<Map<String, dynamic>> adReward() => _call({'action': 'ad_reward'});
+  static Future<Map<String, dynamic>> adReward() async {
+    final r = await _call({'action': 'ad_reward'});
+    await PointsHistory.change((r['earned'] as num?)?.toInt() ?? 0, 'ad', r['points']);
+    return r;
+  }
 
   /// A token for this phone's caller ID service (works without the login session).
   static Future<Map<String, dynamic>> deviceToken() => _call({'action': 'device_token'});
@@ -209,12 +226,9 @@ class Api {
         headers: {'x-device-token-call': '1'},
       );
 
-  /// Google sign-up/sign-in stopped before a phone was linked: delete that empty account.
+  /// A sign-up stopped before a phone was linked: delete that empty account.
   static Future<Map<String, dynamic>> discardEmpty() => _call({'action': 'discard_empty'});
 
-  /// Adds a Google account to my (phone) account, so I can sign in with either.
-  static Future<Map<String, dynamic>> linkGoogle(String idToken) =>
-      _call({'action': 'link_google', 'id_token': idToken});
 
   static Future<Map<String, dynamic>> sendLog(
           {required String text, required String note, required Map<String, dynamic> device}) =>

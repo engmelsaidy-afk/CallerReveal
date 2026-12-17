@@ -49,13 +49,59 @@ class ScreeningService : CallScreeningService() {
 
         // Remember a call whose number has no confirmed name, so when it ends
         // CallStateReceiver can ask "who was it? add the name".
-        fun rememberForAfterCall(context: Context, number: String, name: String?, prefill: String? = null) {
+        // nameId: the server's id of the name shown, so the card after the call can ask 👍 / 👎.
+        fun rememberForAfterCall(context: Context, number: String, name: String?, prefill: String? = null,
+                                 nameId: Long = 0L) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("ac_number", number)
                 .putString("ac_name", name ?: "")
                 .putString("ac_prefill", prefill ?: "")
+                .putLong("ac_name_id", nameId)
                 .putLong("ac_time", System.currentTimeMillis())
                 .apply()
+        }
+
+        // 👍 (correct) / 👎 (wrong) on the name shown during the call. Runs off the main thread.
+        // The vote is also kept on the phone (the server deletes votes once a name is confirmed).
+        fun sendVote(context: Context, number: String, nameId: Long, vote: String): Boolean {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val url = prefs.getString("url", null) ?: return false
+            val key = prefs.getString("key", null) ?: return false
+            val token = prefs.getString("device_token", null) ?: return false
+            return try {
+                val conn = URL("$url/functions/v1/api").openConnection() as HttpURLConnection
+                try {
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = 5000
+                    conn.readTimeout = 8000
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setRequestProperty("apikey", key)
+                    conn.setRequestProperty("x-device-token-call", "1")
+                    val body = JSONObject().put("action", "cid_vote").put("device_token", token)
+                        .put("number", number).put("name_id", nameId).put("vote", vote)
+                    conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                    val ok = conn.responseCode == 200
+                    if (ok) rememberVote(context, nameId, if (vote == "correct") 1 else -1)
+                    CrLog.add(context, "👍👎 ${CrLog.mask(number)} $vote → ${conn.responseCode}")
+                    ok
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                CrLog.add(context, "👍👎 error ${e.javaClass.simpleName}")
+                false
+            }
+        }
+
+        // {"<name id>": 1 | -1}, newest last, at most 500. The app reads it as text "votes".
+        fun rememberVote(context: Context, nameId: Long, vote: Int) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val map = try { JSONObject(prefs.getString("text_votes", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+            map.remove(nameId.toString())
+            map.put(nameId.toString(), vote)
+            while (map.length() > 500) map.remove(map.keys().next())
+            prefs.edit().putString("text_votes", map.toString()).apply()
         }
 
         // "Who called you from •••951? Add the name" - opens the number in the app.
@@ -113,9 +159,12 @@ class ScreeningService : CallScreeningService() {
     private var lastNumber = ""
     // Name sent by the mobile network with the call (rare in Egypt), offered when adding a name.
     private var networkName: String? = null
+    // The server's id of the name shown for this call (0: none), for 👍 / 👎 after the call.
+    private var shownNameId = 0L
 
     override fun onScreenCall(details: Call.Details) {
         lastNumber = CrLog.mask(details.handle?.schemeSpecificPart ?: "")
+        shownNameId = 0L
         networkName = try { details.callerDisplayName?.trim()?.takeIf { it.isNotEmpty() } } catch (e: Exception) { null }
         record("started")
         val allow = CallResponse.Builder().build()
@@ -284,6 +333,7 @@ class ScreeningService : CallScreeningService() {
             confidence in setOf("verified", "owner_confirmed", "likely")
         val score = r.optInt("spam_score")
         val reports = r.optInt("spam_reports")
+        shownNameId = if (r.optBoolean("is_mine")) 0L else r.optLong("name_id", 0L)
         // Remembered on this phone, for a later call from this number with no internet.
         try {
             OfflineStore.remember(this, number, name, confirmed, score, reports, str("spam_reason"))
@@ -325,7 +375,10 @@ class ScreeningService : CallScreeningService() {
         }
         val line1 = display(number) + (if (name != null && !confirmed) " · غير مؤكد" else "") + note
         val line2 = if (score >= 25) "$reports بلاغ" + (reason?.let { " · $it" } ?: "") else null
-        if (!confirmed && score < 25 && phoneStateAllowed(this)) rememberForAfterCall(this, number, name)
+        // After the call: 👍 / 👎 on the name shown (or "confirm / correct" with no internet).
+        if (name != null && phoneStateAllowed(this) && (shownNameId > 0 || (!confirmed && score < 25))) {
+            rememberForAfterCall(this, number, name, nameId = if (offline) 0L else shownNameId)
+        }
         return showOrNotify("known", kind, title, line1, line2, null,
             if (confirmed) null else number)
     }

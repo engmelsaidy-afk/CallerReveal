@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../brand.dart';
 import '../phone_utils.dart';
+import '../vote_store.dart';
 import 'blocks_screen.dart';
 
 const _confidenceLabels = {
@@ -44,10 +45,15 @@ class NumberScreen extends StatefulWidget {
 class _NumberScreenState extends State<NumberScreen> {
   late Map<String, dynamic> r = Map.of(widget.result);
   bool _busy = false;
+  // My votes remembered on the phone (the server forgets them once a name is confirmed).
+  Map<String, int> _localVotes = {};
 
   @override
   void initState() {
     super.initState();
+    VoteStore.read().then((v) {
+      if (mounted) setState(() => _localVotes = v);
+    });
     if (widget.addName) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _suggestName(initial: widget.nameHint);
@@ -169,17 +175,35 @@ class _NumberScreenState extends State<NumberScreen> {
     }
   }
 
-  void _vote(Map<String, dynamic> n, String vote) {
-    final mine = (n['my_vote'] as num?)?.toInt();
+  int? _myVote(Map<String, dynamic> n) =>
+      (n['my_vote'] as num?)?.toInt() ?? _localVotes['${n['id']}'];
+
+  Future<void> _vote(Map<String, dynamic> n, String vote) async {
+    final id = (n['id'] as num).toInt();
+    final mine = _myVote(n);
     // Tapping the same choice again clears it.
     final send = (vote == 'correct' && mine == 1) || (vote == 'wrong' && mine == -1) ? 'none' : vote;
-    _update(() => Api.voteName((n['id'] as num).toInt(), send));
+    if (await _update(() => Api.voteName(id, send))) {
+      final v = send == 'correct' ? 1 : send == 'wrong' ? -1 : 0;
+      await VoteStore.save(id, v);
+      if (!mounted) return;
+      setState(() {
+        if (v == 0) {
+          _localVotes.remove('$id');
+        } else {
+          _localVotes['$id'] = v;
+        }
+      });
+    }
   }
 
-  void _best(Map<String, dynamic> n) {
+  Future<void> _best(Map<String, dynamic> n) async {
     if (n['my_best'] == true) return;
-    _update(() => Api.chooseBest(widget.e164, (n['id'] as num).toInt()),
-        done: 'اخترت "${n['name']}" كأدق اسم.');
+    final id = (n['id'] as num).toInt();
+    if (await _update(() => Api.chooseBest(widget.e164, id), done: 'اخترت "${n['name']}" كأدق اسم.')) {
+      await VoteStore.save(id, 1);
+      if (mounted) setState(() => _localVotes['$id'] = 1);
+    }
   }
 
   Widget _voteButton(String label, bool on, Color color, Color onColor, VoidCallback? tap) {
@@ -207,7 +231,7 @@ class _NumberScreenState extends State<NumberScreen> {
   Widget _nameTile(Map<String, dynamic> n, bool canVote) {
     final b = Brand.of(context);
     final theme = Theme.of(context);
-    final myVote = (n['my_vote'] as num?)?.toInt();
+    final myVote = _myVote(n);
     final myBest = n['my_best'] == true;
     final isOwner = n['is_owner'] == true;
     final confirmed = n['status'] == 'approved';
@@ -225,8 +249,8 @@ class _NumberScreenState extends State<NumberScreen> {
                   child: Text(n['name'] as String,
                       style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                 ),
-                Text('✓ ${n['correct']}  ✗ ${n['wrong']}  ★ ${n['best']}',
-                    textDirection: TextDirection.ltr, style: TextStyle(fontSize: 12, color: b.muted)),
+                Text('رصيد ${n['score'] ?? n['correct']} · ★ ${n['best']}',
+                    style: TextStyle(fontSize: 12, color: b.muted)),
               ],
             ),
             const SizedBox(height: 4),

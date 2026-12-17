@@ -14,6 +14,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.concurrent.thread
 
 // Colored card shown on top of the incoming call screen.
 // Needs "Display over other apps"; without it the app falls back to a notification.
@@ -153,6 +154,125 @@ object CallerOverlay {
                 val shownCard = card
                 main.postDelayed({ if (current === shownCard) hide(app) },
                     if (afterCall) 60_000L else if (number != null) 120_000L else 30_000L)
+            } catch (e: Exception) {
+                CrLog.add(context, "overlay error ${e.javaClass.simpleName}")
+            }
+        }
+        return true
+    }
+
+    // After a call from a number with a name: "Was it <name>? 👍 / 👎".
+    // 👍 sends "correct"; 👎 sends "wrong" and then offers to suggest the right name in the app.
+    fun showVote(context: Context, number: String, name: String, nameId: Long): Boolean {
+        if (!allowed(context) || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        main.post {
+            try {
+                hide(context)
+                val app = context.applicationContext
+                val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                fun dp(v: Int) = TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), app.resources.displayMetrics).toInt()
+                val card = LinearLayout(app).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutDirection = View.LAYOUT_DIRECTION_RTL
+                    setPadding(dp(18), dp(14), dp(18), dp(14))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(18).toFloat()
+                        setColor(Kind.UNCONFIRMED.color)
+                    }
+                    elevation = dp(8).toFloat()
+                }
+                fun text(t: String, size: Float, bold: Boolean, alpha: Float = 1f) = TextView(app).apply {
+                    text = t
+                    setTextColor(Color.WHITE)
+                    this.alpha = alpha
+                    textSize = size
+                    if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    textDirection = View.TEXT_DIRECTION_ANY_RTL
+                }
+                fun button(label: String, size: Float = 14f, onTap: () -> Unit) = TextView(app).apply {
+                    text = label
+                    setTextColor(Color.WHITE)
+                    textSize = size
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setPadding(dp(16), dp(8), dp(16), dp(8))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(20).toFloat()
+                        setColor(Color.argb(60, 255, 255, 255))
+                    }
+                    setOnClickListener { onTap() }
+                }
+                fun row(vararg views: View) = LinearLayout(app).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutDirection = View.LAYOUT_DIRECTION_RTL
+                    setPadding(0, dp(10), 0, 0)
+                    views.forEachIndexed { i, v ->
+                        if (i > 0) addView(View(app), LinearLayout.LayoutParams(dp(10), 1))
+                        addView(v)
+                    }
+                }
+                fun page(title: String, line: String?, buttons: LinearLayout?) {
+                    card.removeAllViews()
+                    card.addView(text("CallerReveal", 11f, false, 0.8f))
+                    card.addView(text(title, 20f, true))
+                    if (!line.isNullOrBlank()) card.addView(text(line, 14f, false, 0.95f))
+                    if (buttons != null) card.addView(buttons)
+                }
+                fun closeSoon(ms: Long) {
+                    val shown = card
+                    main.postDelayed({ if (current === shown) hide(app) }, ms)
+                }
+                fun openAddName() {
+                    hide(app)
+                    app.packageManager.getLaunchIntentForPackage(app.packageName)?.let {
+                        it.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                            android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        it.putExtra("open_number", number)
+                        it.putExtra("open_action", "add_name")
+                        app.startActivity(it)
+                    }
+                }
+                fun vote(v: String) {
+                    page(if (v == "correct") "شكرًا! 👍" else "تمام 👎",
+                        "بنسجّل رأيك…", null)
+                    thread {
+                        val ok = ScreeningService.sendVote(app, number, nameId, v)
+                        main.post {
+                            if (current !== card) return@post
+                            if (!ok) {
+                                page("مقدرناش نسجّل رأيك", "اتأكد إن الإنترنت شغال", row(button("✕") { hide(app) }))
+                                closeSoon(8_000L)
+                            } else if (v == "correct") {
+                                page("شكرًا! 👍", "صوتك بيساعد الناس تعرف مين بيكلمهم", null)
+                                closeSoon(2_500L)
+                            } else {
+                                page("تحب تقترح الاسم الصح؟", "لو عارف صاحب الرقم، اكتب اسمه وساعد غيرك",
+                                    row(button("✏️ اقترح الاسم") { openAddName() }, button("لأ شكرًا") { hide(app) }))
+                                closeSoon(60_000L)
+                            }
+                        }
+                    }
+                }
+                page("اللي كلمك كان $name؟", ScreeningService.display(number),
+                    row(button("👍 أيوه", 16f) { vote("correct") },
+                        button("👎 لأ", 16f) { vote("wrong") },
+                        button("✕") { hide(app) }))
+
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.CENTER
+                    horizontalMargin = 0.04f
+                }
+                wm.addView(card, params)
+                current = card
+                closeSoon(60_000L)
             } catch (e: Exception) {
                 CrLog.add(context, "overlay error ${e.javaClass.simpleName}")
             }
