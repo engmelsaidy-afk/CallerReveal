@@ -35,6 +35,14 @@ class _AccountScreenState extends State<AccountScreen> {
   late String _name = widget.me['display_name'] as String? ?? '';
   bool _busy = false;
 
+  bool get _canPrivate =>
+      ((widget.me['pro_features'] as List?) ?? const []).contains('private_search');
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
   Future<void> _pick(ImageSource source) async {
     final file = await ImagePicker().pickImage(
       source: source,
