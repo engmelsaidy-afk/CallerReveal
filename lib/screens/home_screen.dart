@@ -5,6 +5,7 @@ import '../api.dart';
 import '../brand.dart';
 import '../logger.dart';
 import '../native.dart';
+import '../points_history.dart';
 import '../phone_utils.dart';
 import 'account_screen.dart';
 import 'blocks_screen.dart';
@@ -181,7 +182,7 @@ class _HomeTab extends StatefulWidget {
 class _HomeTabState extends State<_HomeTab> with WidgetsBindingObserver {
   final _number = TextEditingController();
   late int? _left = widget.me['searches_left'] as int?;
-  late int _points = (widget.me['points'] as num?)?.toInt() ?? 0;
+  late int _points = PointsHistory.current.value ?? (widget.me['points'] as num?)?.toInt() ?? 0;
   bool _busy = false;
   String? _error;
   late int _adsLeft = (widget.me['ads_left'] as num?)?.toInt() ?? 0;
@@ -194,9 +195,15 @@ class _HomeTabState extends State<_HomeTab> with WidgetsBindingObserver {
   int get _searchCost => ((widget.me['costs'] as Map?)?['extra_search'] as num?)?.toInt() ?? 1;
   int get _whoCost => ((widget.me['costs'] as Map?)?['who_searched'] as num?)?.toInt() ?? 5;
 
+  void _pointsChanged() {
+    final p = PointsHistory.current.value;
+    if (mounted && p != null && p != _points) setState(() => _points = p);
+  }
+
   @override
   void initState() {
     super.initState();
+    PointsHistory.current.addListener(_pointsChanged);
     WidgetsBinding.instance.addObserver(this);
     _refreshCid();
   }
@@ -209,6 +216,7 @@ class _HomeTabState extends State<_HomeTab> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    PointsHistory.current.removeListener(_pointsChanged);
     _number.dispose();
     super.dispose();
   }

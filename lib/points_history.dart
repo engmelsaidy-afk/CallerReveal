@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'native.dart';
 
 /// The points history lives on this phone only (the server keeps just the balance).
@@ -10,11 +12,21 @@ class PointsHistory {
   static const _lastKey = 'points_last';
   static const _max = 200;
 
+  /// The last balance the server gave (any reply). Screens listen to it, so the
+  /// balance is right everywhere even when the account itself is kept on the phone.
+  static final ValueNotifier<int?> current = ValueNotifier<int?>(null);
+
+  /// The last balance saved on this phone (when the account comes from the phone's copy).
+  static Future<int?> saved() async => int.tryParse((await NativeCallerId.getText(_lastKey)) ?? '');
+
   /// A change the app knows the reason for. [balance] is the server's new balance.
   static Future<void> change(int delta, String reason, Object? balance) async {
     if (delta != 0) await _add(delta, reason);
     final b = _toInt(balance);
-    if (b != null) await NativeCallerId.setText(_lastKey, '$b');
+    if (b != null) {
+      current.value = b;
+      await NativeCallerId.setText(_lastKey, '$b');
+    }
   }
 
   /// The balance from the server (on every "me"): a difference we didn't cause is a reward.
@@ -23,6 +35,7 @@ class PointsHistory {
     if (b == null) return;
     final last = int.tryParse((await NativeCallerId.getText(_lastKey)) ?? '');
     if (last != null && last != b) await _add(b - last, b > last ? 'reward' : 'spent');
+    current.value = b;
     await NativeCallerId.setText(_lastKey, '$b');
   }
 

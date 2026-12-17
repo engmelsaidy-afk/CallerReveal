@@ -177,6 +177,10 @@ class Api {
           final maxAge = photo ? 55 * 60 * 1000 : hours * 3600 * 1000;
           if (c['uid'] == uid && c['day'] == today && age >= 0 && age < maxAge) {
             final me = Map<String, dynamic>.from(c['data'] as Map);
+            // The balance may have changed since (ads, searches, rewards in other replies).
+            final pts = await PointsHistory.saved();
+            if (pts != null) me['points'] = pts;
+            PointsHistory.current.value = (me['points'] as num?)?.toInt();
             Log.add('api me (phone)');
             return me;
           }

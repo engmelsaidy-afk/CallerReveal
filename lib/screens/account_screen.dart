@@ -13,6 +13,7 @@ import 'caller_id_screen.dart';
 import 'invite_screen.dart';
 import 'log_screen.dart';
 import 'name_screen.dart';
+import '../points_history.dart';
 import 'points_screen.dart';
 import '../phone_utils.dart';
 
@@ -34,6 +35,22 @@ class _AccountScreenState extends State<AccountScreen> {
   late bool _private = widget.me['private_search'] == true;
   late String _name = widget.me['display_name'] as String? ?? '';
   bool _busy = false;
+
+  void _pointsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    PointsHistory.current.addListener(_pointsChanged);
+  }
+
+  @override
+  void dispose() {
+    PointsHistory.current.removeListener(_pointsChanged);
+    super.dispose();
+  }
 
   bool get _canPrivate =>
       ((widget.me['pro_features'] as List?) ?? const []).contains('private_search');
@@ -228,7 +245,7 @@ class _AccountScreenState extends State<AccountScreen> {
   Widget build(BuildContext context) {
     final b = Brand.of(context);
     final theme = Theme.of(context);
-    final points = (widget.me['points'] as num?)?.toInt() ?? 0;
+    final points = PointsHistory.current.value ?? (widget.me['points'] as num?)?.toInt() ?? 0;
     final isPro = widget.me['pro_plan'] != null;
     final referral = widget.me['referral'] is Map ? widget.me['referral'] as Map : null;
     return Scaffold(
