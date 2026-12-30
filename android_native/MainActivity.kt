@@ -220,6 +220,10 @@ class MainActivity : FlutterActivity() {
                         SyncQueue.flushIfDue(this, force = call.argument<Boolean>("force") ?: true)
                         result.success(SyncQueue.size(this))
                     }
+                    "forgetCaller" -> {
+                        ScreeningService.toE164(call.argument<String>("number"))?.let { OfflineStore.forget(this, it) }
+                        result.success(null)
+                    }
                     "offlineInfo" -> result.success(OfflineStore.info(this))
                     "getText" -> result.success(prefs.getString("text_" + call.argument<String>("key"), null))
                     "setText" -> {

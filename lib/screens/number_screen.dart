@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../native.dart';
 import '../brand.dart';
 import '../phone_utils.dart';
 import '../vote_store.dart';
@@ -71,6 +72,8 @@ class _NumberScreenState extends State<NumberScreen> {
     setState(() => _busy = true);
     try {
       final res = await call();
+      // The caller ID card should show this change on the next call (not the copy on the phone).
+      NativeCallerId.forgetCaller(widget.e164);
       if (!mounted) return true;
       setState(() {
         for (final key in ['best_name', 'confidence', 'names', 'spam_score', 'spam_reason',

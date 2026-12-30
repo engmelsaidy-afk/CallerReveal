@@ -119,7 +119,14 @@ object OfflineStore {
         val hours = ctx.getSharedPreferences(ScreeningService.PREFS, Context.MODE_PRIVATE)
             .getString("text_cfg_cache_caller_hours", null)?.toLongOrNull() ?: 24L
         val c = cached(ctx, e164) ?: return null
+        // A caller we knew nothing about is asked again: someone may have named it since.
+        if (c.name == null && c.score < 25) return null
         return if (System.currentTimeMillis() - c.time < hours * 3_600_000L) c else null
+    }
+
+    // After I suggest a name, vote, report or block in the app: the next call asks the server.
+    fun forget(ctx: Context, e164: String) {
+        ctx.getSharedPreferences(CACHE, Context.MODE_PRIVATE).edit().remove(key(e164)).apply()
     }
 
     // The file: spam numbers and business names.

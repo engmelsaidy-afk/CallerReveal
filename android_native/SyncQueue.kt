@@ -38,6 +38,7 @@ object SyncQueue {
     fun vote(ctx: Context, number: String, nameId: Long, vote: String) {
         add(ctx, JSONObject().put("kind", "vote").put("number", number).put("name_id", nameId).put("vote", vote))
         ScreeningService.rememberVote(ctx, nameId, if (vote == "correct") 1 else -1)
+        ScreeningService.toE164(number)?.let { OfflineStore.forget(ctx, it) }
     }
 
     fun size(ctx: Context): Int = try { JSONArray(prefs(ctx).getString(KEY, "[]")).length() } catch (e: Exception) { 0 }

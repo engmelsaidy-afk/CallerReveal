@@ -166,6 +166,15 @@ class NativeCallerId {
     } catch (_) {}
   }
 
+  /// The phone keeps the last callers for a while; after I change something about
+  /// a number (name, vote, report, block) its next call asks the server again.
+  static Future<void> forgetCaller(String number) async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod('forgetCaller', {'number': number});
+    } catch (_) {}
+  }
+
   /// Sends the calls and 👍 / 👎 the phone collected (when the app opens).
   static Future<void> syncNow() async {
     if (!available) return;
