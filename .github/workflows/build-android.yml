@@ -5,7 +5,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main, next] # 'next' builds for review only, no release
+    branches: [main, next] # 'next' builds go to a test pre-release (next-N), main to the public release
   workflow_dispatch: # lets you run it by hand from the Actions tab
     inputs:
       full_test:
@@ -51,6 +51,13 @@ jobs:
         # Builds from 'next' are test builds: "0.002 (تجربة 57)".
         run: |
           VERSION=$(tr -d ' \n' < VERSION)
+          if [ "${{ github.ref }}" = "refs/heads/next" ]; then
+            gh api "repos/$REPO/releases?per_page=100" \
+              -q '.[] | select((.tag_name | startswith("next-")) and .tag_name != "next-${{ github.run_number }}") | "\(.id) \(.tag_name)"' |
+              while read -r id tag; do
+                gh api -X DELETE "repos/$REPO/releases/$id" && gh api -X DELETE "repos/$REPO/git/refs/tags/$tag" && echo "deleted test build $tag"
+              done
+          fi
           if [ "${{ github.ref }}" = "refs/heads/main" ]; then TEST=false; else TEST=true; fi
           echo "Version $VERSION build ${{ github.run_number }} test=$TEST"
           flutter build apk --release \
@@ -82,6 +89,20 @@ jobs:
           body: Test build from ${{ github.sha }}. Install by downloading CallerReveal.apk.
           files: CallerReveal.apk
           make_latest: "true"
+
+      # Test builds from 'next': a pre-release with a direct link (no zip, no sign-in).
+      # Never marked latest, so the invite link above still gives the main build.
+      - name: Publish test build
+        if: github.ref == 'refs/heads/next'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: next-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: CallerReveal test build ${{ github.run_number }} (next)
+          body: Test build from ${{ github.sha }} (branch next). Install by downloading CallerReveal.apk.
+          files: CallerReveal.apk
+          prerelease: true
+          make_latest: "false"
 
       # Storage: keep only the newest build. Older downloadable builds are deleted.
       - name: Delete older builds
